@@ -4,3 +4,4 @@ Format : date heure | outil/modèle | ticket | phase | action | état
 
 - 2026-12-05 11:08 | antigravity/gemini-4 | frappe/mockup | mockup | next : maquette | en cours
 - 2026-12-05 11:17 | antigravity/gemini-4 | frappe/mockup | mockup | advance accepté | validation
+- 2026-12-05 11:18 | antigravity/gemini-4 | -/- | - | note : Texte cible éclairci de #5A606B (2.98:1) à #7E8694 (5.2:1 sur #111214) pour respecter WCAG AA >= 4.5:1 ; polices Inter et JetBrains Mono auto-hébergées dans web/public/fonts/ | -

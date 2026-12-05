@@ -1,6 +1,6 @@
 # 03: Course multijoueur temps réel par WebSocket et curseurs adverses
 
-Status: draft
+Status: ready
 Blocked by: 02
 Spec stories: 10, 11, 12
 Security boundary: yes

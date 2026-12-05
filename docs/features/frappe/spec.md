@@ -1,6 +1,6 @@
 # Spec: frappe
 
-Status: draft
+Status: approved
 Profile: light
 Interface: web
 Visibility: public
