@@ -1,0 +1,27 @@
+{
+  "feature": "frappe",
+  "mockup": "done",
+  "tickets": {
+    "01": {
+      "phase": "draft",
+      "security_boundary": false,
+      "review_cycles": 0,
+      "security_cycles": 0,
+      "attempts": 0
+    },
+    "02": {
+      "phase": "draft",
+      "security_boundary": true,
+      "review_cycles": 0,
+      "security_cycles": 0,
+      "attempts": 0
+    },
+    "03": {
+      "phase": "draft",
+      "security_boundary": true,
+      "review_cycles": 0,
+      "security_cycles": 0,
+      "attempts": 0
+    }
+  }
+}

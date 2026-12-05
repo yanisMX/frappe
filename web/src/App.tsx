@@ -1,20 +1,136 @@
-import { motion, useReducedMotion } from "motion/react";
+import { MotionConfig } from "motion/react";
+import { useEffect, useState } from "react";
 
-import { Button } from "@/components/ui/button";
+import { MultiPage } from "@/pages/MultiPage";
+import { RoomPage } from "@/pages/RoomPage";
+import { SoloPage } from "@/pages/SoloPage";
+import { cn } from "@/lib/utils";
 
-export function App() {
-  const reduce = useReducedMotion();
+interface AppProps {
+  initialPath?: string;
+}
+
+function parseRoute(fullPath: string): {
+  pathname: string;
+  search: string;
+} {
+  const [pathname, query = ""] = fullPath.split("?");
+  return { pathname: pathname || "/", search: query ? `?${query}` : "" };
+}
+
+export function App({ initialPath }: AppProps) {
+  const [locationPath, setLocationPath] = useState<string>(() =>
+    initialPath ?? `${window.location.pathname}${window.location.search}`,
+  );
+
+  useEffect(() => {
+    if (initialPath !== undefined) {
+      return;
+    }
+    function handlePopState() {
+      setLocationPath(`${window.location.pathname}${window.location.search}`);
+    }
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, [initialPath]);
+
+  function navigate(nextPath: string) {
+    if (initialPath === undefined) {
+      window.history.pushState({}, "", nextPath);
+    }
+    setLocationPath(nextPath);
+  }
+
+  const { pathname, search } = parseRoute(locationPath);
+  const roomMatch = /^\/salon\/([a-zA-Z0-9]+)\/?$/.exec(pathname);
+  const isMulti = pathname === "/multi" || roomMatch !== null;
+  const searchParams = new URLSearchParams(search);
+  const initialRoomView = searchParams.get("etat") === "attente" ? "waiting" : "running";
+
   return (
-    <main className="mx-auto flex min-h-svh max-w-2xl flex-col justify-center gap-6 p-6">
-      <motion.h1
-        className="text-4xl font-semibold tracking-tight"
-        initial={reduce ? false : { opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-      >
-        frappe
-      </motion.h1>
-      <p>Point de départ : la maquette remplace cette page.</p>
-      <Button>Commencer</Button>
-    </main>
+    <MotionConfig reducedMotion="user">
+      <div className="flex min-h-svh flex-col bg-background text-foreground">
+        <a
+          href="#contenu-principal"
+          className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground"
+        >
+          Aller au contenu principal
+        </a>
+
+        <header className="border-b border-[color:var(--color-border)]">
+          <div className="mx-auto flex h-16 w-full max-w-5xl items-center justify-between px-6">
+            <a
+              href="/"
+              onClick={(event) => {
+                event.preventDefault();
+                navigate("/");
+              }}
+              className="inline-flex items-center gap-2 font-mono text-base font-medium tracking-[-0.02em] text-foreground transition-colors duration-150 hover:text-primary"
+            >
+              <span className="h-4 w-0.5 rounded-full bg-primary" aria-hidden="true" />
+              <span>frappe</span>
+            </a>
+
+            <nav aria-label="Navigation principale" className="flex items-center gap-6">
+              <a
+                href="/"
+                aria-current={!isMulti ? "page" : undefined}
+                onClick={(event) => {
+                  event.preventDefault();
+                  navigate("/");
+                }}
+                className={cn(
+                  "relative py-2 text-sm font-medium transition-colors duration-150",
+                  !isMulti ? "text-foreground" : "text-secondary hover:text-foreground",
+                )}
+              >
+                Parcours
+                {!isMulti && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute right-0 bottom-0 left-0 h-0.5 rounded-full bg-primary"
+                  />
+                )}
+              </a>
+              <a
+                href="/multi"
+                aria-current={isMulti ? "page" : undefined}
+                onClick={(event) => {
+                  event.preventDefault();
+                  navigate("/multi");
+                }}
+                className={cn(
+                  "relative py-2 text-sm font-medium transition-colors duration-150",
+                  isMulti ? "text-foreground" : "text-secondary hover:text-foreground",
+                )}
+              >
+                Multijoueur
+                {isMulti && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute right-0 bottom-0 left-0 h-0.5 rounded-full bg-primary"
+                  />
+                )}
+              </a>
+            </nav>
+          </div>
+        </header>
+
+        <main id="contenu-principal" className="flex-1">
+          {roomMatch ? (
+            <RoomPage
+              key={`${roomMatch[1]}-${initialRoomView}`}
+              code={roomMatch[1]}
+              initialView={initialRoomView}
+              onNavigate={navigate}
+            />
+          ) : pathname === "/multi" ? (
+            <MultiPage onNavigate={navigate} />
+          ) : (
+            <SoloPage />
+          )}
+        </main>
+      </div>
+    </MotionConfig>
   );
 }
