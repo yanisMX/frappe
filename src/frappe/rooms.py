@@ -251,6 +251,8 @@ def update_cursor(
     participant = authenticate(room, token)
     if room.status != "running":
         raise RoomConflictError("Aucune course active dans ce salon")
+    if participant.finished_seconds is not None:
+        raise RoomConflictError("Vous avez déjà terminé cette manche")
     if (
         isinstance(cursor, bool)
         or not isinstance(cursor, int)
@@ -291,6 +293,8 @@ def finish_participant(
     participant = authenticate(room, token)
     if room.status != "running":
         raise RoomConflictError("Aucune course active dans ce salon")
+    if participant.finished_seconds is not None:
+        raise RoomConflictError("Vous avez déjà terminé cette manche")
     if isinstance(wpm, bool) or not isinstance(wpm, int) or not (0 <= wpm <= MAX_WPM):
         raise RoomValidationError(f"Le WPM doit être compris entre 0 et {MAX_WPM}")
     if isinstance(accuracy, bool) or not isinstance(accuracy, int) or not (0 <= accuracy <= 100):

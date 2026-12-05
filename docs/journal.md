@@ -38,3 +38,5 @@ Format : date heure | outil/modèle | ticket | phase | action | état
 - 2026-12-05 15:32 | antigravity/gemini-4 | frappe/03 | security-review | advance accepté (security-2) | tests-fix
 - 2026-12-05 15:32 | antigravity/gemini-4 | frappe/03 | tests-fix | next : lancer factory-developer | en cours
 - 2026-12-05 15:34 | antigravity/gemini-4 | frappe/03 | tests-fix | advance accepté (tests-fix-1) | code
+- 2026-12-05 15:35 | antigravity/gemini-4 | frappe/03 | code | next : lancer factory-developer | en cours
+- 2026-12-05 15:36 | antigravity/gemini-4 | frappe/03 | code | advance accepté (green) | security-review
