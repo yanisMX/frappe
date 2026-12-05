@@ -17,11 +17,11 @@
       "attempts": 0
     },
     "03": {
-      "phase": "code",
+      "phase": "security-review",
       "security_boundary": true,
       "review_cycles": 0,
       "security_cycles": 0,
-      "attempts": 1
+      "attempts": 0
     }
   }
 }

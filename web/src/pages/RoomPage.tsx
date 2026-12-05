@@ -1,6 +1,6 @@
 import { Check, Copy, Play, RotateCcw, Users } from "lucide-react";
 import { motion } from "motion/react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { TypingStage } from "@/components/TypingStage";
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,9 @@ import {
   DEMO_ROOM_CODE,
 } from "@/data/mockData";
 import {
+  type ApiPodiumEntry,
   type ApiRoom,
+  buildRoomWsUrl,
   fetchRoom,
   finishRoom,
   joinRoom,
@@ -32,6 +34,18 @@ interface RoomPageProps {
   onSessionChange?: (session: RoomSession) => void;
   initialView?: RoomView;
   onNavigate: (path: string) => void;
+}
+
+interface WsEvent {
+  type: string;
+  room?: ApiRoom;
+  seconds?: number;
+  pseudo?: string;
+  cursor?: number;
+  wpm?: number;
+  accuracy?: number;
+  podium?: ApiPodiumEntry[];
+  detail?: string;
 }
 
 const DOT_CLASS: Record<CursorColor, string> = {
@@ -104,6 +118,7 @@ export function RoomPage({
   );
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [submittedFinish, setSubmittedFinish] = useState<boolean>(false);
+  const wsRef = useRef<WebSocket | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -130,6 +145,81 @@ export function RoomPage({
       active = false;
     };
   }, [normalizedCode, session, initialView]);
+
+  useEffect(() => {
+    if (isDemoMode || session === null || typeof WebSocket === "undefined") {
+      return;
+    }
+    const ws = new WebSocket(buildRoomWsUrl(normalizedCode, session.token));
+    wsRef.current = ws;
+
+    ws.onmessage = (event: MessageEvent<string>) => {
+      try {
+        const msg = JSON.parse(event.data) as WsEvent;
+        if (msg.type === "countdown" && typeof msg.seconds === "number") {
+          setCountdown(msg.seconds);
+        } else if (msg.type === "room_state" && msg.room) {
+          const nextRoom = msg.room;
+          setRoom((prev) => {
+            if (prev?.status !== "running" && nextRoom.status === "running") {
+              setCountdown(null);
+              setTyped("");
+              setElapsedSeconds(0);
+              setSubmittedFinish(false);
+              setStartedAt(performance.now());
+            } else if (nextRoom.status === "waiting") {
+              setCountdown(null);
+              setTyped("");
+              setElapsedSeconds(0);
+              setStartedAt(null);
+              setSubmittedFinish(false);
+            }
+            return nextRoom;
+          });
+        } else if (
+          msg.type === "cursor" &&
+          typeof msg.pseudo === "string" &&
+          typeof msg.cursor === "number"
+        ) {
+          const targetPseudo = msg.pseudo;
+          const nextCursor = msg.cursor;
+          const nextWpm = typeof msg.wpm === "number" ? msg.wpm : 0;
+          const nextAccuracy = typeof msg.accuracy === "number" ? msg.accuracy : 100;
+          setRoom((prev) => {
+            if (!prev) {
+              return prev;
+            }
+            return {
+              ...prev,
+              participants: prev.participants.map((p) =>
+                p.pseudo === targetPseudo
+                  ? { ...p, cursor: nextCursor, wpm: nextWpm, accuracy: nextAccuracy }
+                  : p,
+              ),
+            };
+          });
+        } else if (msg.type === "finished" && msg.room) {
+          setCountdown(null);
+          setRoom({
+            ...msg.room,
+            status: "finished",
+            podium: msg.podium ?? msg.room.podium,
+          });
+        } else if (msg.type === "error" && typeof msg.detail === "string") {
+          setError(msg.detail);
+        }
+      } catch {
+        // Ignorer une trame serveur illisible.
+      }
+    };
+
+    return () => {
+      if (wsRef.current === ws) {
+        wsRef.current = null;
+      }
+      ws.close();
+    };
+  }, [isDemoMode, normalizedCode, session]);
 
   useEffect(() => {
     if (!isDemoMode || countdown === null) {
@@ -204,6 +294,7 @@ export function RoomPage({
     try {
       const updated = await startRoom(normalizedCode, session.token);
       setRoom(updated);
+      setCountdown(null);
       setTyped("");
       setElapsedSeconds(0);
       setSubmittedFinish(false);
@@ -248,6 +339,22 @@ export function RoomPage({
     }
     setTyped(nextTyped);
 
+    const nowSeconds = Math.max(0.25, (performance.now() - effectiveStart) / 1000);
+    const liveMetrics = computeMetrics(room.text, nextTyped, nowSeconds);
+    const boundedWpm = Math.min(300, liveMetrics.wpm);
+    const ws = wsRef.current;
+
+    if (!isDemoMode && ws !== null && ws.readyState === WebSocket.OPEN) {
+      ws.send(
+        JSON.stringify({
+          type: "cursor",
+          cursor: nextTyped.length,
+          wpm: boundedWpm,
+          accuracy: liveMetrics.accuracy,
+        }),
+      );
+    }
+
     if (nextTyped.length >= room.text.length) {
       if (isDemoMode) {
         setRoom(buildDemoRoom("finished"));
@@ -255,20 +362,23 @@ export function RoomPage({
       }
       if (session && !submittedFinish) {
         setSubmittedFinish(true);
-        const finalSeconds = Math.max(0.25, (performance.now() - effectiveStart) / 1000);
-        const finalMetrics = computeMetrics(room.text, nextTyped, finalSeconds);
-        finishRoom(normalizedCode, session.token, {
-          wpm: Math.min(300, finalMetrics.wpm),
-          accuracy: finalMetrics.accuracy,
-          elapsed_seconds: Number(finalSeconds.toFixed(2)),
-        })
-          .then((updated) => setRoom(updated))
-          .catch((err: unknown) => {
-            setSubmittedFinish(false);
-            setError(
-              err instanceof Error ? err.message : "Impossible d'enregistrer votre résultat",
-            );
-          });
+        const payload = {
+          wpm: boundedWpm,
+          accuracy: liveMetrics.accuracy,
+          elapsed_seconds: Number(nowSeconds.toFixed(2)),
+        };
+        if (ws !== null && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: "finish", ...payload }));
+        } else {
+          finishRoom(normalizedCode, session.token, payload)
+            .then((updated) => setRoom(updated))
+            .catch((err: unknown) => {
+              setSubmittedFinish(false);
+              setError(
+                err instanceof Error ? err.message : "Impossible d'enregistrer votre résultat",
+              );
+            });
+        }
       }
     }
   }
@@ -303,7 +413,11 @@ export function RoomPage({
     }));
 
   const currentStatus: RoomView =
-    room?.status === "waiting" || room?.status === "finished" ? room.status : "running";
+    room?.status === "waiting" || room?.status === "countdown"
+      ? "waiting"
+      : room?.status === "finished"
+        ? "finished"
+        : "running";
 
   return (
     <motion.section

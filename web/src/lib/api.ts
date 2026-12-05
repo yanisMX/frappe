@@ -192,3 +192,14 @@ export async function restartRoom(code: string, token: string): Promise<ApiRoom>
   }
   return (await response.json()) as ApiRoom;
 }
+
+export function buildRoomWsUrl(code: string, token: string): string {
+  const normalized = code.trim().toUpperCase();
+  const encodedCode = encodeURIComponent(normalized);
+  const encodedToken = encodeURIComponent(token);
+  if (window.location.port === "5173") {
+    return `ws://127.0.0.1:8000/api/rooms/${encodedCode}/ws?token=${encodedToken}`;
+  }
+  const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+  return `${protocol}//${window.location.host}/api/rooms/${encodedCode}/ws?token=${encodedToken}`;
+}

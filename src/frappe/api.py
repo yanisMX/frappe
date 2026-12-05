@@ -1,10 +1,13 @@
-"""Application FastAPI : /health, routes API et front construit (web/dist) sur la même origine."""
+"""Application FastAPI : /health, routes API, WebSocket temps réel et front (web/dist)."""
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import os
 from pathlib import Path
 
-from fastapi import FastAPI, Header, HTTPException, status
+from fastapi import FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, StrictFloat, StrictInt, StrictStr
 
@@ -13,6 +16,91 @@ from frappe import db, rooms, typing_engine
 WEB_DIST = Path(__file__).resolve().parents[2] / "web" / "dist"
 
 app = FastAPI(title="frappe")
+
+
+class RoomConnectionManager:
+    """Gestionnaire en mémoire des connexions WebSocket par code de salon.
+
+    Chaque connexion dispose de sa propre file bornée associée à sa boucle
+    d'événements, ce qui évite tout blocage inter-clients et supporte les
+    boucles multiples des tests Starlette.
+    """
+
+    def __init__(self) -> None:
+        self._rooms: dict[
+            str,
+            dict[WebSocket, tuple[asyncio.AbstractEventLoop, asyncio.Queue[dict[str, object]]]],
+        ] = {}
+
+    def connect(
+        self,
+        code: str,
+        websocket: WebSocket,
+    ) -> asyncio.Queue[dict[str, object]]:
+        loop = asyncio.get_running_loop()
+        queue: asyncio.Queue[dict[str, object]] = asyncio.Queue(maxsize=64)
+        self._rooms.setdefault(code, {})[websocket] = (loop, queue)
+        return queue
+
+    def disconnect(self, code: str, websocket: WebSocket) -> None:
+        connections = self._rooms.get(code)
+        if connections is None:
+            return
+        connections.pop(websocket, None)
+        if not connections:
+            self._rooms.pop(code, None)
+
+    def has_connections(self, code: str) -> bool:
+        return bool(self._rooms.get(code))
+
+    async def broadcast(
+        self,
+        code: str,
+        payload: dict[str, object],
+        exclude: WebSocket | None = None,
+    ) -> None:
+        current_loop = asyncio.get_running_loop()
+        connections = list(self._rooms.get(code, {}).items())
+        stale: list[WebSocket] = []
+        for ws, (target_loop, queue) in connections:
+            if ws is exclude:
+                continue
+            if target_loop.is_closed():
+                stale.append(ws)
+                continue
+            if target_loop is current_loop:
+                try:
+                    queue.put_nowait(payload)
+                except asyncio.QueueFull:
+                    stale.append(ws)
+            else:
+                target_loop.call_soon_threadsafe(self._enqueue_nowait, code, ws, queue, payload)
+        for ws in stale:
+            self.disconnect(code, ws)
+
+    def _enqueue_nowait(
+        self,
+        code: str,
+        websocket: WebSocket,
+        queue: asyncio.Queue[dict[str, object]],
+        payload: dict[str, object],
+    ) -> None:
+        try:
+            queue.put_nowait(payload)
+        except asyncio.QueueFull:
+            self.disconnect(code, websocket)
+
+
+ws_manager = RoomConnectionManager()
+
+
+def _countdown_step_seconds() -> float:
+    raw = os.environ.get("FRAPPE_COUNTDOWN_STEP_SECONDS", "1.0")
+    try:
+        value = float(raw)
+    except ValueError:
+        return 1.0
+    return max(0.0, min(value, 5.0))
 
 
 class ScoreRequest(BaseModel):
@@ -145,7 +233,7 @@ def get_room_endpoint(code: str) -> dict[str, object]:
 
 
 @app.post("/api/rooms/{code}/join", status_code=status.HTTP_201_CREATED)
-def join_room_endpoint(code: str, body: PseudoRequest) -> dict[str, object]:
+async def join_room_endpoint(code: str, body: PseudoRequest) -> dict[str, object]:
     try:
         normalized = rooms.normalize_code(code)
     except rooms.RoomError as exc:
@@ -159,15 +247,17 @@ def join_room_endpoint(code: str, body: PseudoRequest) -> dict[str, object]:
         except rooms.RoomError as exc:
             _raise_room_http_error(exc)
         db.save_room(conn, room)
+    public = rooms.public_room_dict(room)
+    await ws_manager.broadcast(room.code, {"type": "room_state", "room": public})
     return {
         "code": room.code,
         "player_token": participant.token,
-        "room": rooms.public_room_dict(room),
+        "room": public,
     }
 
 
 @app.post("/api/rooms/{code}/start")
-def start_room_endpoint(
+async def start_room_endpoint(
     code: str,
     x_player_token: str | None = Header(default=None, alias="X-Player-Token"),
 ) -> dict[str, object]:
@@ -180,15 +270,38 @@ def start_room_endpoint(
         if room is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Salon introuvable")
         try:
+            if ws_manager.has_connections(normalized):
+                rooms.begin_countdown(room, x_player_token)
+                db.save_room(conn, room)
+            else:
+                rooms.start_room(room, x_player_token)
+                db.save_room(conn, room)
+                return rooms.public_room_dict(room)
+        except rooms.RoomError as exc:
+            _raise_room_http_error(exc)
+
+    step = _countdown_step_seconds()
+    for remaining in (3, 2, 1):
+        await ws_manager.broadcast(normalized, {"type": "countdown", "seconds": remaining})
+        if step > 0:
+            await asyncio.sleep(step)
+
+    with db.connect() as conn:
+        room = db.load_room(conn, normalized)
+        if room is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Salon introuvable")
+        try:
             rooms.start_room(room, x_player_token)
         except rooms.RoomError as exc:
             _raise_room_http_error(exc)
         db.save_room(conn, room)
-    return rooms.public_room_dict(room)
+    public = rooms.public_room_dict(room)
+    await ws_manager.broadcast(normalized, {"type": "room_state", "room": public})
+    return public
 
 
 @app.post("/api/rooms/{code}/finish")
-def finish_room_endpoint(
+async def finish_room_endpoint(
     code: str,
     body: FinishRequest,
     x_player_token: str | None = Header(default=None, alias="X-Player-Token"),
@@ -212,13 +325,22 @@ def finish_room_endpoint(
         except rooms.RoomError as exc:
             _raise_room_http_error(exc)
         db.save_room(conn, room)
+        podium = rooms.compute_podium(room) if room.status == "finished" else []
         if room.status == "finished":
-            db.save_room_results(conn, room, rooms.compute_podium(room))
-    return rooms.public_room_dict(room)
+            db.save_room_results(conn, room, podium)
+    public = rooms.public_room_dict(room)
+    if room.status == "finished":
+        await ws_manager.broadcast(
+            normalized,
+            {"type": "finished", "room": public, "podium": podium},
+        )
+    else:
+        await ws_manager.broadcast(normalized, {"type": "room_state", "room": public})
+    return public
 
 
 @app.post("/api/rooms/{code}/restart")
-def restart_room_endpoint(
+async def restart_room_endpoint(
     code: str,
     x_player_token: str | None = Header(default=None, alias="X-Player-Token"),
 ) -> dict[str, object]:
@@ -235,7 +357,124 @@ def restart_room_endpoint(
         except rooms.RoomError as exc:
             _raise_room_http_error(exc)
         db.save_room(conn, room)
-    return rooms.public_room_dict(room)
+    public = rooms.public_room_dict(room)
+    await ws_manager.broadcast(normalized, {"type": "room_state", "room": public})
+    return public
+
+
+@app.websocket("/api/rooms/{code}/ws")
+async def room_websocket(
+    websocket: WebSocket,
+    code: str,
+    token: str | None = Query(default=None),
+) -> None:
+    try:
+        normalized = rooms.normalize_code(code)
+    except rooms.RoomError:
+        await websocket.close(code=4404)
+        return
+
+    with db.connect() as conn:
+        room = db.load_room(conn, normalized)
+    if room is None:
+        await websocket.close(code=4404)
+        return
+
+    try:
+        rooms.authenticate(room, token)
+    except rooms.RoomAuthError:
+        await websocket.close(code=4401)
+        return
+
+    await websocket.accept()
+    send_queue = ws_manager.connect(normalized, websocket)
+
+    async def _sender_loop() -> None:
+        while True:
+            payload = await send_queue.get()
+            await websocket.send_json(payload)
+
+    sender_task = asyncio.create_task(_sender_loop())
+    send_queue.put_nowait({"type": "room_state", "room": rooms.public_room_dict(room)})
+
+    try:
+        while True:
+            raw = await websocket.receive_text()
+            try:
+                data = rooms.parse_ws_message(raw)
+                msg_type = data.get("type")
+                with db.connect() as conn:
+                    current = db.load_room(conn, normalized)
+                    if current is None:
+                        await websocket.close(code=4404)
+                        return
+                    if msg_type == "cursor":
+                        updated = rooms.update_cursor(
+                            current,
+                            token,
+                            cursor=data.get("cursor"),
+                            wpm=data.get("wpm"),
+                            accuracy=data.get("accuracy"),
+                        )
+                        db.save_room(conn, current)
+                        event = rooms.cursor_event_dict(updated)
+                        await ws_manager.broadcast(normalized, event, exclude=websocket)
+                    elif msg_type == "finish":
+                        wpm_val = data.get("wpm")
+                        acc_val = data.get("accuracy")
+                        sec_val = data.get("elapsed_seconds")
+                        if (
+                            isinstance(wpm_val, bool)
+                            or not isinstance(wpm_val, int)
+                            or isinstance(acc_val, bool)
+                            or not isinstance(acc_val, int)
+                            or isinstance(sec_val, bool)
+                            or not isinstance(sec_val, (int, float))
+                        ):
+                            raise rooms.RoomValidationError("Résultat de fin de course invalide")
+                        rooms.finish_participant(
+                            current,
+                            token,
+                            wpm=wpm_val,
+                            accuracy=acc_val,
+                            elapsed_seconds=float(sec_val),
+                        )
+                        db.save_room(conn, current)
+                        podium = (
+                            rooms.compute_podium(current) if current.status == "finished" else []
+                        )
+                        if current.status == "finished":
+                            db.save_room_results(conn, current, podium)
+                        public = rooms.public_room_dict(current)
+                        if current.status == "finished":
+                            await ws_manager.broadcast(
+                                normalized,
+                                {"type": "finished", "room": public, "podium": podium},
+                            )
+                        else:
+                            await ws_manager.broadcast(
+                                normalized,
+                                {"type": "room_state", "room": public},
+                            )
+                    else:
+                        raise rooms.RoomValidationError("Type de message WebSocket inconnu")
+            except rooms.RoomError as exc:
+                send_queue.put_nowait({"type": "error", "detail": str(exc)})
+    except WebSocketDisconnect:
+        pass
+    finally:
+        ws_manager.disconnect(normalized, websocket)
+        sender_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await sender_task
+        if ws_manager.has_connections(normalized):
+            with db.connect() as conn:
+                after = db.load_room(conn, normalized)
+            if after is not None:
+                await ws_manager.broadcast(
+                    normalized,
+                    {"type": "room_state", "room": rooms.public_room_dict(after)},
+                )
 
 
 # Le front en dernier : les routes /api/* et /health restent prioritaires.
