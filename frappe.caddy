@@ -1,0 +1,6 @@
+# Bloc du site pour le Caddy partagé du serveur (dépôt socle).
+# Le point d'entrée du déploiement n'écrit que ce fichier, puis valide et recharge Caddy.
+frappe.{$SITES_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy frappe:8000
+}
