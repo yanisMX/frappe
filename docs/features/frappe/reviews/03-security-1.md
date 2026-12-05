@@ -1,0 +1,12 @@
+# Review 03, cycle 1
+
+Status: blocking
+
+## Sécurité
+- [blocking] [tests] `tests/test_realtime.py:199-201, 229-230` : les tests de trame > 1 Ko envoient `"x" * 1025` et `"a" * 1025`, qui ne sont pas du JSON valide (F-016, F-019, C06). Si l'on retire la garde `MAX_WS_FRAME_BYTES` (`src/frappe/rooms.py:232-233`), `json.loads` lève `JSONDecodeError` et les tests restent verts. Envoyer un objet JSON `cursor` valide dépassant 1024 octets UTF-8, et couvrir aussi les trames binaires et `elapsed_seconds` géant.
+- [blocking] [input-validation] `src/frappe/api.py:402` : `await websocket.receive_text()` lève `KeyError('text')` non interceptée sur toute trame WebSocket binaire (`send_bytes`), ce qui fait planter la connexion au lieu de renvoyer un événement `error` (C06). Lire avec `await websocket.receive()`, traiter `websocket.disconnect` et rejeter toute trame sans champ `"text"` par `RoomValidationError`.
+- [blocking] [input-validation] `src/frappe/api.py:440, 323` et `src/frappe/rooms.py:301` : une trame `finish` JSON valide de 369 octets avec un entier `elapsed_seconds` de 310 chiffres lève `OverflowError` non interceptée sur `float(sec_val)` (et sur `math.isfinite`), ce qui fait planter le WebSocket et renvoie HTTP 500 sur `/finish` (C06). Comparer `elapsed_seconds` aux bornes avant `float(...)` et `math.isfinite(...)`, ou intercepter `OverflowError` en `RoomValidationError`.
+- [blocking] [dos] `src/frappe/api.py:462` : `send_queue.put_nowait({"type": "error", "detail": str(exc)})` n'intercepte pas `asyncio.QueueFull` sur la file bornée à 64 messages (`src/frappe/api.py:41`). Si un client lent sature sa file puis envoie une trame invalide, la coroutine WebSocket plante au lieu de fermer ou ignorer proprement (C06).
+- [minor] [dos] `src/frappe/api.py:35-43` : `RoomConnectionManager.connect` ne limite pas le nombre de connexions WebSocket par jeton ou par salon ; un participant valide peut ouvrir de nombreuses connexions simultanées.
+- [minor] [integrity] `src/frappe/rooms.py:243-268` : `update_cursor` laisse un participant déjà arrivé (`finished_seconds is not None`) modifier son curseur, son WPM et sa précision tant que le salon reste en `running`.
+- [minor] [tests] `tests/test_realtime.py:233-286` : aucun test ne vérifie l'absence de jeton dans l'événement `finished` (C07), ni le rejet d'un `pseudo` forgé ou de valeurs hors bornes sur `finish` via WebSocket (C05, C06).
