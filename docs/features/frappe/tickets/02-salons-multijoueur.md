@@ -1,6 +1,6 @@
 # 02: Salons multijoueur par code et gestion des courses
 
-Status: ready
+Status: in-progress
 Blocked by: 01
 Spec stories: 6, 7, 8, 9
 Security boundary: yes
