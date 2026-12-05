@@ -285,7 +285,7 @@ def finish_participant(
     token: str | None,
     wpm: int,
     accuracy: int,
-    elapsed_seconds: float,
+    elapsed_seconds: int | float,
 ) -> RoomState:
     """Enregistre la fin de frappe du participant identifié par son jeton."""
     participant = authenticate(room, token)
@@ -295,19 +295,23 @@ def finish_participant(
         raise RoomValidationError(f"Le WPM doit être compris entre 0 et {MAX_WPM}")
     if isinstance(accuracy, bool) or not isinstance(accuracy, int) or not (0 <= accuracy <= 100):
         raise RoomValidationError("La précision doit être comprise entre 0 et 100")
-    if (
-        isinstance(elapsed_seconds, bool)
-        or not isinstance(elapsed_seconds, (int, float))
-        or not math.isfinite(elapsed_seconds)
-        or elapsed_seconds <= 0
-        or elapsed_seconds > MAX_ELAPSED_SECONDS
-    ):
+    if isinstance(elapsed_seconds, bool) or not isinstance(elapsed_seconds, (int, float)):
+        raise RoomValidationError("Le temps de course est invalide")
+    if isinstance(elapsed_seconds, float) and not math.isfinite(elapsed_seconds):
+        raise RoomValidationError("Le temps de course est invalide")
+    if elapsed_seconds <= 0 or elapsed_seconds > MAX_ELAPSED_SECONDS:
+        raise RoomValidationError("Le temps de course est invalide")
+    try:
+        elapsed_float = float(elapsed_seconds)
+    except OverflowError as exc:
+        raise RoomValidationError("Le temps de course est invalide") from exc
+    if not math.isfinite(elapsed_float):
         raise RoomValidationError("Le temps de course est invalide")
 
     participant.cursor = len(room.text)
     participant.wpm = wpm
     participant.accuracy = accuracy
-    participant.finished_seconds = round(float(elapsed_seconds), 2)
+    participant.finished_seconds = round(elapsed_float, 2)
 
     if all(p.finished_seconds is not None for p in room.participants):
         room.status = "finished"

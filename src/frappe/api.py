@@ -320,7 +320,7 @@ async def finish_room_endpoint(
                 x_player_token,
                 wpm=body.wpm,
                 accuracy=body.accuracy,
-                elapsed_seconds=float(body.elapsed_seconds),
+                elapsed_seconds=body.elapsed_seconds,
             )
         except rooms.RoomError as exc:
             _raise_room_http_error(exc)
@@ -399,9 +399,14 @@ async def room_websocket(
 
     try:
         while True:
-            raw = await websocket.receive_text()
+            message = await websocket.receive()
+            if message.get("type") == "websocket.disconnect":
+                break
             try:
-                data = rooms.parse_ws_message(raw)
+                raw_text = message.get("text")
+                if not isinstance(raw_text, str):
+                    raise rooms.RoomValidationError("Trame texte JSON requise")
+                data = rooms.parse_ws_message(raw_text)
                 msg_type = data.get("type")
                 with db.connect() as conn:
                     current = db.load_room(conn, normalized)
@@ -437,7 +442,7 @@ async def room_websocket(
                             token,
                             wpm=wpm_val,
                             accuracy=acc_val,
-                            elapsed_seconds=float(sec_val),
+                            elapsed_seconds=sec_val,
                         )
                         db.save_room(conn, current)
                         podium = (
@@ -459,7 +464,10 @@ async def room_websocket(
                     else:
                         raise rooms.RoomValidationError("Type de message WebSocket inconnu")
             except rooms.RoomError as exc:
-                send_queue.put_nowait({"type": "error", "detail": str(exc)})
+                try:
+                    send_queue.put_nowait({"type": "error", "detail": str(exc)})
+                except asyncio.QueueFull:
+                    break
     except WebSocketDisconnect:
         pass
     finally:
