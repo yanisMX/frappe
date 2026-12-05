@@ -19,3 +19,6 @@ Format : date heure | outil/modèle | ticket | phase | action | état
 - 2026-12-05 11:44 | antigravity/gemini-4 | frappe/02 | security-review | advance accepté (security-1) | code
 - 2026-12-05 11:44 | antigravity/gemini-4 | frappe/02 | code | next : lancer factory-developer | en cours
 - 2026-12-05 11:45 | antigravity/gemini-4 | frappe/02 | code | advance accepté (green) | security-review
+- 2026-12-05 11:46 | antigravity/gemini-4 | frappe/02 | security-review | next : lancer factory-security-reviewer | en cours
+- 2026-12-05 11:47 | antigravity/gemini-4 | frappe/02 | security-review | revue docs/features/frappe/reviews/02-security-2.md lue | clean
+- 2026-12-05 11:47 | antigravity/gemini-4 | frappe/02 | security-review | advance accepté (security-2) | done
