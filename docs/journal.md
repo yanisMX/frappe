@@ -36,3 +36,5 @@ Format : date heure | outil/modèle | ticket | phase | action | état
 - 2026-12-05 15:28 | antigravity/gemini-4 | frappe/03 | security-review | next : lancer factory-security-reviewer | en cours
 - 2026-12-05 15:32 | antigravity/gemini-4 | frappe/03 | security-review | revue docs/features/frappe/reviews/03-security-2.md lue | blocking
 - 2026-12-05 15:32 | antigravity/gemini-4 | frappe/03 | security-review | advance accepté (security-2) | tests-fix
+- 2026-12-05 15:32 | antigravity/gemini-4 | frappe/03 | tests-fix | next : lancer factory-developer | en cours
+- 2026-12-05 15:34 | antigravity/gemini-4 | frappe/03 | tests-fix | advance accepté (tests-fix-1) | code

@@ -196,8 +196,28 @@ def test_critere_4_ws_rejette_trames_invalides_sans_casser_salon(
         ws_guest.send_text("{invalide")
         assert ws_guest.receive_json()["type"] == "error"
 
-        # Trame > 1 Ko
-        ws_guest.send_text("x" * 1025)
+        # Trame JSON valide > 1 Ko (prouve la borne MAX_WS_FRAME_BYTES, C06 / F-016)
+        oversized_json = json.dumps(
+            {
+                "type": "cursor",
+                "cursor": 5,
+                "wpm": 50,
+                "accuracy": 95,
+                "pad": "x" * 1024,
+            }
+        )
+        assert len(oversized_json.encode("utf-8")) > 1024
+        ws_guest.send_text(oversized_json)
+        assert ws_guest.receive_json()["type"] == "error"
+
+        # Trame binaire rejetée proprement sans couper le salon (C06)
+        ws_guest.send_bytes(b"\x00\x01\x02\x03")
+        assert ws_guest.receive_json()["type"] == "error"
+
+        # Trame finish avec elapsed_seconds géant (10**310) -> error sans OverflowError (C06)
+        ws_guest.send_text(
+            '{"type":"finish","wpm":50,"accuracy":95,"elapsed_seconds":' + ("1" + "0" * 310) + "}"
+        )
         assert ws_guest.receive_json()["type"] == "error"
 
         # Curseur négatif, > longueur du texte, booléen ou WPM hors bornes
@@ -227,7 +247,58 @@ def test_critere_4_ws_rejette_trames_invalides_sans_casser_salon(
     with pytest.raises(mod.RoomValidationError):
         mod.update_cursor(state, host.token, len(state.text) + 1, 50, 95)
     with pytest.raises(mod.RoomValidationError):
-        mod.parse_ws_message("a" * 1025)
+        mod.parse_ws_message(
+            json.dumps(
+                {
+                    "type": "cursor",
+                    "cursor": 1,
+                    "wpm": 50,
+                    "accuracy": 95,
+                    "pad": "a" * 1024,
+                }
+            )
+        )
+
+
+def test_critere_4_ws_refuse_curseur_apres_finish(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Critère 4 [C06] : un joueur ayant déjà envoyé finish ne peut plus déplacer son curseur."""
+    mod = _rooms()
+    state, host = mod.create_room("Camille")
+    guest = mod.join_room(state, "Léna")
+    mod.start_room(state, host.token)
+    mod.finish_participant(state, guest.token, 75, 98, 28.0)
+    with pytest.raises(mod.RoomConflictError):
+        mod.update_cursor(state, guest.token, 5, 10, 50)
+
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "rt.db"))
+    monkeypatch.setenv("FRAPPE_COUNTDOWN_STEP_SECONDS", "0")
+    client = TestClient(app)
+
+    created = client.post("/api/rooms", json={"pseudo": "Camille"}).json()
+    code = created["code"]
+    host_token = created["player_token"]
+    joined = client.post(f"/api/rooms/{code}/join", json={"pseudo": "Léna"}).json()
+    guest_token = joined["player_token"]
+
+    client.post(f"/api/rooms/{code}/start", headers={"X-Player-Token": host_token})
+
+    with (
+        client.websocket_connect(f"/api/rooms/{code}/ws?token={host_token}") as ws_host,
+        client.websocket_connect(f"/api/rooms/{code}/ws?token={guest_token}") as ws_guest,
+    ):
+        ws_host.receive_json()
+        ws_guest.receive_json()
+
+        ws_guest.send_json({"type": "finish", "wpm": 75, "accuracy": 98, "elapsed_seconds": 28.0})
+        ws_host.receive_json()
+        ws_guest.receive_json()
+
+        # Une mise à jour cursor après finish est rejetée par error sur le WebSocket
+        ws_guest.send_json({"type": "cursor", "cursor": 5, "wpm": 10, "accuracy": 50})
+        err = ws_guest.receive_json()
+        assert err["type"] == "error"
 
 
 def test_critere_5_ws_fin_dernier_joueur_persiste_podium_et_diffuse_finished(
