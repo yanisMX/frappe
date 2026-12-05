@@ -4,16 +4,19 @@ import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { DEMO_ROOM_CODE } from "@/data/mockData";
+import { createRoom, joinRoom, type RoomSession } from "@/lib/api";
 import { readStoredPseudo, writeStoredPseudo } from "@/lib/typing";
 
 interface MultiPageProps {
   onNavigate: (path: string) => void;
+  onRoomJoined?: (session: RoomSession) => void;
 }
 
-export function MultiPage({ onNavigate }: MultiPageProps) {
+export function MultiPage({ onNavigate, onRoomJoined }: MultiPageProps) {
   const [pseudo, setPseudo] = useState<string>(() => readStoredPseudo());
   const [roomCode, setRoomCode] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<boolean>(false);
 
   function handlePseudoChange(next: string) {
     setPseudo(next);
@@ -23,27 +26,63 @@ export function MultiPage({ onNavigate }: MultiPageProps) {
     }
   }
 
-  function handleCreateRoom() {
-    if (!pseudo.trim()) {
+  async function handleCreateRoom() {
+    const cleanPseudo = pseudo.trim();
+    if (!cleanPseudo) {
       setError("Saisissez un pseudo avant de créer un salon");
       return;
     }
-    onNavigate(`/salon/${DEMO_ROOM_CODE}?etat=attente`);
+    setBusy(true);
+    setError(null);
+    try {
+      const created = await createRoom(cleanPseudo);
+      onRoomJoined?.({
+        code: created.code,
+        token: created.player_token,
+        pseudo: cleanPseudo,
+        isHost: true,
+        initialRoom: created.room,
+      });
+      onNavigate(`/salon/${created.code}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible de créer le salon");
+    } finally {
+      setBusy(false);
+    }
   }
 
-  function handleJoinSubmit(event: React.FormEvent<HTMLFormElement>) {
+  async function handleJoinSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const cleaned = roomCode.trim().toUpperCase();
-    if (!pseudo.trim()) {
+    const cleanPseudo = pseudo.trim();
+    const cleanedCode = roomCode.trim().toUpperCase();
+    if (!cleanPseudo) {
       setError("Saisissez un pseudo avant de rejoindre un salon");
       return;
     }
-    if (!/^[A-Z0-9]{6}$/.test(cleaned)) {
+    if (!/^[A-Z0-9]{6}$/.test(cleanedCode)) {
       setError("Entrez un code de salon à 6 caractères (exemple : DEMO01)");
       return;
     }
+    setBusy(true);
     setError(null);
-    onNavigate(`/salon/${cleaned}`);
+    try {
+      const joined = await joinRoom(cleanedCode, cleanPseudo);
+      const isHost = joined.room.participants.some(
+        (p) => p.pseudo.toLowerCase() === cleanPseudo.toLowerCase() && p.is_host,
+      );
+      onRoomJoined?.({
+        code: joined.code,
+        token: joined.player_token,
+        pseudo: cleanPseudo,
+        isHost,
+        initialRoom: joined.room,
+      });
+      onNavigate(`/salon/${joined.code}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible de rejoindre ce salon");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -95,7 +134,7 @@ export function MultiPage({ onNavigate }: MultiPageProps) {
               tout le monde est prêt.
             </p>
             <div className="pt-1">
-              <Button onClick={handleCreateRoom}>
+              <Button disabled={busy} onClick={() => void handleCreateRoom()}>
                 <Plus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
                 <span>Créer un salon</span>
               </Button>
@@ -103,7 +142,7 @@ export function MultiPage({ onNavigate }: MultiPageProps) {
           </div>
 
           <form
-            onSubmit={handleJoinSubmit}
+            onSubmit={(event) => void handleJoinSubmit(event)}
             className="flex flex-col gap-3 border-t border-[color:var(--color-border)] pt-8"
             noValidate
           >
@@ -129,7 +168,7 @@ export function MultiPage({ onNavigate }: MultiPageProps) {
                   className="h-10 w-44 rounded-lg border border-[color:var(--color-border-strong)] bg-surface px-3.5 font-mono text-sm uppercase tracking-[0.16em] text-foreground placeholder:text-muted transition-colors duration-150 focus:border-primary"
                 />
               </div>
-              <Button type="submit" variant="secondary">
+              <Button type="submit" variant="secondary" disabled={busy}>
                 <span>Rejoindre</span>
                 <ArrowRight className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
               </Button>

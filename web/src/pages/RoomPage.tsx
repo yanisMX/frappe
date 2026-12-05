@@ -10,14 +10,26 @@ import {
   DEMO_PODIUM,
   DEMO_RACERS,
   DEMO_RACE_TEXT,
+  DEMO_ROOM_CODE,
 } from "@/data/mockData";
-import { computeMetrics, formatChrono } from "@/lib/typing";
+import {
+  type ApiRoom,
+  fetchRoom,
+  finishRoom,
+  joinRoom,
+  restartRoom,
+  type RoomSession,
+  startRoom,
+} from "@/lib/api";
+import { computeMetrics, formatChrono, readStoredPseudo } from "@/lib/typing";
 import { cn } from "@/lib/utils";
 
 type RoomView = "waiting" | "running" | "finished";
 
 interface RoomPageProps {
   code: string;
+  session?: RoomSession | null;
+  onSessionChange?: (session: RoomSession) => void;
   initialView?: RoomView;
   onNavigate: (path: string) => void;
 }
@@ -34,46 +46,118 @@ const BAR_FILL: Record<CursorColor, string> = {
   coral: "#f07167",
 };
 
-export function RoomPage({ code, initialView = "running", onNavigate }: RoomPageProps) {
+function buildDemoRoom(view: RoomView): ApiRoom {
+  return {
+    code: DEMO_ROOM_CODE,
+    status: view,
+    text: DEMO_RACE_TEXT,
+    round_number: 1,
+    participants: DEMO_RACERS.map((racer) => ({
+      pseudo: racer.pseudo,
+      is_host: racer.isHost,
+      color: racer.color,
+      cursor: racer.cursor,
+      wpm: racer.wpm,
+      accuracy: racer.accuracy,
+      finished_seconds: racer.finishedSeconds,
+    })),
+    podium:
+      view === "finished"
+        ? DEMO_PODIUM.map((racer, idx) => ({
+            rank: idx + 1,
+            pseudo: racer.pseudo,
+            color: racer.color,
+            wpm: racer.wpm,
+            accuracy: racer.accuracy,
+            finished_seconds: racer.finishedSeconds ?? 35.0,
+          }))
+        : [],
+  };
+}
+
+export function RoomPage({
+  code,
+  session = null,
+  onSessionChange,
+  initialView = "running",
+  onNavigate,
+}: RoomPageProps) {
   const normalizedCode = code.toUpperCase();
-  const [view, setView] = useState<RoomView>(initialView);
+  const isDemoRoute = normalizedCode === DEMO_ROOM_CODE && session === null;
+
+  const [room, setRoom] = useState<ApiRoom | null>(() => {
+    if (session?.initialRoom) {
+      return session.initialRoom;
+    }
+    return isDemoRoute ? buildDemoRoom(initialView) : null;
+  });
+  const [isDemoMode, setIsDemoMode] = useState<boolean>(isDemoRoute);
+  const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<boolean>(false);
   const [countdown, setCountdown] = useState<number | null>(null);
+  const [joinPseudo, setJoinPseudo] = useState<string>(() => readStoredPseudo());
   const [typed, setTyped] = useState<string>(
-    initialView === "running" ? DEMO_LOCAL_INITIAL_TYPED : "",
+    isDemoRoute && initialView === "running" ? DEMO_LOCAL_INITIAL_TYPED : "",
   );
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(
-    initialView === "running" ? 18 : 0,
+    isDemoRoute && initialView === "running" ? 18 : 0,
   );
   const [startedAt, setStartedAt] = useState<number | null>(null);
+  const [submittedFinish, setSubmittedFinish] = useState<boolean>(false);
 
   useEffect(() => {
-    if (countdown === null) {
+    let active = true;
+    fetchRoom(normalizedCode)
+      .then((fetched) => {
+        if (active) {
+          setRoom(fetched);
+          setIsDemoMode(false);
+          setError(null);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!active) {
+          return;
+        }
+        if (normalizedCode === DEMO_ROOM_CODE && session === null) {
+          setIsDemoMode(true);
+          setRoom((prev) => prev ?? buildDemoRoom(initialView));
+        } else if (!session?.initialRoom) {
+          setError(err instanceof Error ? err.message : "Salon introuvable");
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [normalizedCode, session, initialView]);
+
+  useEffect(() => {
+    if (!isDemoMode || countdown === null) {
       return;
     }
     if (countdown === 0) {
       setCountdown(null);
-      setView("running");
+      setRoom(buildDemoRoom("running"));
       setTyped("");
       setElapsedSeconds(0);
-      setStartedAt(Date.now());
+      setStartedAt(performance.now());
       return;
     }
     const timer = window.setTimeout(() => {
       setCountdown((prev) => (prev === null ? null : prev - 1));
     }, 800);
     return () => window.clearTimeout(timer);
-  }, [countdown]);
+  }, [isDemoMode, countdown]);
 
   useEffect(() => {
-    if (view !== "running" || startedAt === null) {
+    if (room?.status !== "running" || startedAt === null) {
       return;
     }
     const timer = window.setInterval(() => {
-      setElapsedSeconds((Date.now() - startedAt) / 1000);
+      setElapsedSeconds((performance.now() - startedAt) / 1000);
     }, 100);
     return () => window.clearInterval(timer);
-  }, [view, startedAt]);
+  }, [room?.status, startedAt]);
 
   async function handleCopyCode() {
     try {
@@ -85,52 +169,141 @@ export function RoomPage({ code, initialView = "running", onNavigate }: RoomPage
     window.setTimeout(() => setCopied(false), 1800);
   }
 
-  function handleStartRace() {
-    setCountdown(3);
+  async function handleJoinInline(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const cleaned = joinPseudo.trim();
+    if (!cleaned) {
+      setError("Saisissez un pseudo pour rejoindre le salon");
+      return;
+    }
+    setError(null);
+    try {
+      const joined = await joinRoom(normalizedCode, cleaned);
+      setRoom(joined.room);
+      onSessionChange?.({
+        code: joined.code,
+        token: joined.player_token,
+        pseudo: cleaned,
+        isHost: false,
+        initialRoom: joined.room,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible de rejoindre ce salon");
+    }
   }
 
-  function handleRestartRound() {
-    setTyped("");
-    setElapsedSeconds(0);
-    setStartedAt(null);
-    setView("waiting");
+  async function handleStartRace() {
+    if (isDemoMode) {
+      setCountdown(3);
+      return;
+    }
+    if (!session) {
+      return;
+    }
+    setError(null);
+    try {
+      const updated = await startRoom(normalizedCode, session.token);
+      setRoom(updated);
+      setTyped("");
+      setElapsedSeconds(0);
+      setSubmittedFinish(false);
+      setStartedAt(performance.now());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible de lancer la course");
+    }
+  }
+
+  async function handleRestartRound() {
+    if (isDemoMode) {
+      setTyped("");
+      setElapsedSeconds(0);
+      setStartedAt(null);
+      setRoom(buildDemoRoom("waiting"));
+      return;
+    }
+    if (!session) {
+      return;
+    }
+    setError(null);
+    try {
+      const updated = await restartRoom(normalizedCode, session.token);
+      setRoom(updated);
+      setTyped("");
+      setElapsedSeconds(0);
+      setStartedAt(null);
+      setSubmittedFinish(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible d'ouvrir une nouvelle manche");
+    }
   }
 
   function handleTypingChange(nextTyped: string) {
-    if (startedAt === null && nextTyped.length > DEMO_LOCAL_INITIAL_TYPED.length) {
-      setStartedAt(Date.now() - elapsedSeconds * 1000);
+    if (!room || room.status !== "running") {
+      return;
+    }
+    let effectiveStart = startedAt;
+    if (effectiveStart === null) {
+      effectiveStart = performance.now() - elapsedSeconds * 1000;
+      setStartedAt(effectiveStart);
     }
     setTyped(nextTyped);
-    if (nextTyped.length >= DEMO_RACE_TEXT.length) {
-      setView("finished");
+
+    if (nextTyped.length >= room.text.length) {
+      if (isDemoMode) {
+        setRoom(buildDemoRoom("finished"));
+        return;
+      }
+      if (session && !submittedFinish) {
+        setSubmittedFinish(true);
+        const finalSeconds = Math.max(0.25, (performance.now() - effectiveStart) / 1000);
+        const finalMetrics = computeMetrics(room.text, nextTyped, finalSeconds);
+        finishRoom(normalizedCode, session.token, {
+          wpm: Math.min(300, finalMetrics.wpm),
+          accuracy: finalMetrics.accuracy,
+          elapsed_seconds: Number(finalSeconds.toFixed(2)),
+        })
+          .then((updated) => setRoom(updated))
+          .catch((err: unknown) => {
+            setSubmittedFinish(false);
+            setError(
+              err instanceof Error ? err.message : "Impossible d'enregistrer votre résultat",
+            );
+          });
+      }
     }
   }
 
-  const localMetrics = computeMetrics(
-    DEMO_RACE_TEXT,
-    typed,
-    Math.max(1, elapsedSeconds),
-  );
+  const localPseudo = session?.pseudo ?? (isDemoMode ? "Camille" : null);
+  const canHostActions = isDemoMode || Boolean(session?.isHost);
+  const activeText = room?.text ?? "";
+  const localMetrics = computeMetrics(activeText, typed, Math.max(1, elapsedSeconds));
 
-  const liveRacers = DEMO_RACERS.map((racer) =>
-    racer.isLocal
-      ? {
-          ...racer,
-          cursor: typed.length,
-          wpm: typed.length > 0 ? localMetrics.wpm : 0,
-          accuracy: localMetrics.accuracy,
-        }
-      : racer,
-  );
+  const participants = (room?.participants ?? []).map((participant) => {
+    const isLocal =
+      localPseudo !== null && participant.pseudo.toLowerCase() === localPseudo.toLowerCase();
+    if (isLocal && room?.status === "running") {
+      return {
+        ...participant,
+        isLocal: true,
+        cursor: typed.length,
+        wpm: typed.length > 0 ? localMetrics.wpm : 0,
+        accuracy: localMetrics.accuracy,
+      };
+    }
+    return { ...participant, isLocal };
+  });
 
-  const opponents = liveRacers
-    .filter((racer) => !racer.isLocal)
-    .map((racer) => ({
-      id: racer.id,
-      pseudo: racer.pseudo,
-      position: racer.cursor,
-      color: racer.color,
+  const opponents = participants
+    .filter((participant) => !participant.isLocal)
+    .map((participant) => ({
+      id: participant.pseudo,
+      pseudo: participant.pseudo,
+      position: participant.cursor,
+      color: participant.color,
     }));
+
+  const currentStatus: RoomView =
+    room?.status === "waiting" || room?.status === "finished" ? room.status : "running";
 
   return (
     <motion.section
@@ -147,7 +320,7 @@ export function RoomPage({ code, initialView = "running", onNavigate }: RoomPage
           <Button
             variant="outline"
             size="sm"
-            onClick={handleCopyCode}
+            onClick={() => void handleCopyCode()}
             aria-label={`Copier le code du salon ${normalizedCode}`}
           >
             {copied ? (
@@ -162,57 +335,89 @@ export function RoomPage({ code, initialView = "running", onNavigate }: RoomPage
           </span>
         </div>
 
-        <div
-          role="group"
-          aria-label="État du salon"
-          className="inline-flex w-fit items-center rounded-lg border border-[color:var(--color-border)] bg-surface p-1"
-        >
-          {(
-            [
-              { key: "waiting", label: "Attente" },
-              { key: "running", label: "Course" },
-              { key: "finished", label: "Podium" },
-            ] as const
-          ).map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              aria-pressed={view === item.key}
-              onClick={() => {
-                setCountdown(null);
-                setView(item.key);
-                if (item.key === "running" && typed.length === 0) {
-                  setTyped(DEMO_LOCAL_INITIAL_TYPED);
-                  setElapsedSeconds(18);
-                }
-              }}
-              className={cn(
-                "rounded-md px-3 py-1.5 text-xs font-medium transition-colors duration-150 cursor-pointer",
-                view === item.key
-                  ? "bg-surface-raised text-foreground"
-                  : "text-secondary hover:text-foreground",
-              )}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
+        {isDemoMode && (
+          <div
+            role="group"
+            aria-label="État du salon"
+            className="inline-flex w-fit items-center rounded-lg border border-[color:var(--color-border)] bg-surface p-1"
+          >
+            {(
+              [
+                { key: "waiting", label: "Attente" },
+                { key: "running", label: "Course" },
+                { key: "finished", label: "Podium" },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                aria-pressed={currentStatus === item.key}
+                onClick={() => {
+                  setCountdown(null);
+                  setRoom(buildDemoRoom(item.key));
+                  if (item.key === "running" && typed.length === 0) {
+                    setTyped(DEMO_LOCAL_INITIAL_TYPED);
+                    setElapsedSeconds(18);
+                  }
+                }}
+                className={cn(
+                  "rounded-md px-3 py-1.5 text-xs font-medium transition-colors duration-150 cursor-pointer",
+                  currentStatus === item.key
+                    ? "bg-surface-raised text-foreground"
+                    : "text-secondary hover:text-foreground",
+                )}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
-      {view === "waiting" && (
+      {error !== null && (
+        <p role="alert" className="text-sm text-error">
+          {error}
+        </p>
+      )}
+
+      {!room && error === null && <p className="text-sm text-secondary">Chargement du salon…</p>}
+
+      {room !== null && !isDemoMode && session === null && room.status === "waiting" && (
+        <form
+          onSubmit={(event) => void handleJoinInline(event)}
+          className="flex flex-col gap-3 rounded-xl border border-[color:var(--color-border)] bg-surface p-6 sm:flex-row sm:items-end"
+        >
+          <div className="flex flex-col gap-2">
+            <label htmlFor="room-join-pseudo" className="text-sm text-secondary">
+              Choisissez un pseudo pour entrer dans ce salon
+            </label>
+            <input
+              id="room-join-pseudo"
+              type="text"
+              value={joinPseudo}
+              maxLength={20}
+              onChange={(event) => setJoinPseudo(event.target.value)}
+              className="h-10 w-56 rounded-lg border border-[color:var(--color-border-strong)] bg-background px-3.5 text-sm text-foreground focus:border-primary"
+            />
+          </div>
+          <Button type="submit">Rejoindre le salon</Button>
+        </form>
+      )}
+
+      {room !== null && currentStatus === "waiting" && (
         <div className="grid grid-cols-1 gap-10 border-t border-[color:var(--color-border)] pt-8 lg:grid-cols-[1.1fr_0.9fr]">
           <div className="flex flex-col gap-6">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-medium text-foreground">Joueurs prêts</h2>
               <span className="inline-flex items-center gap-1.5 font-mono text-xs tabular-nums text-secondary">
                 <Users className="h-4 w-4 text-muted" strokeWidth={1.5} aria-hidden="true" />
-                <span>{DEMO_RACERS.length} / 8</span>
+                <span>{participants.length} / 8</span>
               </span>
             </div>
 
             <ul className="divide-y divide-[color:var(--color-border)] border-y border-[color:var(--color-border)]">
-              {DEMO_RACERS.map((racer) => (
-                <li key={racer.id} className="flex h-12 items-center justify-between">
+              {participants.map((racer) => (
+                <li key={racer.pseudo} className="flex h-12 items-center justify-between">
                   <div className="flex items-center gap-3">
                     <span
                       className={cn("h-2.5 w-2.5 rounded-full", DOT_CLASS[racer.color])}
@@ -224,7 +429,7 @@ export function RoomPage({ code, initialView = "running", onNavigate }: RoomPage
                     </span>
                   </div>
                   <span className="font-mono text-xs text-secondary">
-                    {racer.isHost ? "Hôte" : "Prêt"}
+                    {racer.is_host ? "Hôte" : "Prêt"}
                   </span>
                 </li>
               ))}
@@ -235,8 +440,8 @@ export function RoomPage({ code, initialView = "running", onNavigate }: RoomPage
             <div className="space-y-2">
               <h2 className="text-base font-medium text-foreground">Départ synchronisé</h2>
               <p className="text-sm leading-relaxed text-secondary">
-                Tous les participants reçoivent le même texte français et partent ensemble après un
-                compte à rebours de trois secondes.
+                Tous les participants reçoivent le même texte français et partent ensemble au signal
+                de l'hôte.
               </p>
             </div>
 
@@ -245,11 +450,13 @@ export function RoomPage({ code, initialView = "running", onNavigate }: RoomPage
                 <p className="font-mono text-3xl font-medium tabular-nums text-primary">
                   Départ dans {countdown}
                 </p>
-              ) : (
-                <Button onClick={handleStartRace}>
+              ) : canHostActions ? (
+                <Button onClick={() => void handleStartRace()}>
                   <Play className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
                   <span>Lancer la course</span>
                 </Button>
+              ) : (
+                <p className="text-sm text-secondary">En attente du lancement par l'hôte</p>
               )}
 
               <Button variant="ghost" size="sm" onClick={() => onNavigate("/multi")}>
@@ -260,7 +467,7 @@ export function RoomPage({ code, initialView = "running", onNavigate }: RoomPage
         </div>
       )}
 
-      {view === "running" && (
+      {room !== null && currentStatus === "running" && (
         <div className="flex flex-col gap-8">
           <div className="flex flex-col gap-3">
             <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
@@ -272,14 +479,14 @@ export function RoomPage({ code, initialView = "running", onNavigate }: RoomPage
             </div>
 
             <ul className="flex flex-col gap-2.5">
-              {liveRacers.map((racer) => {
-                const percent = Math.min(
-                  100,
-                  Math.round((racer.cursor / DEMO_RACE_TEXT.length) * 100),
-                );
+              {participants.map((racer) => {
+                const percent =
+                  activeText.length > 0
+                    ? Math.min(100, Math.round((racer.cursor / activeText.length) * 100))
+                    : 0;
                 return (
                   <li
-                    key={racer.id}
+                    key={racer.pseudo}
                     className="grid grid-cols-[120px_1fr_112px] items-center gap-4 text-sm sm:grid-cols-[150px_1fr_128px]"
                   >
                     <span className="flex items-center gap-2.5 truncate">
@@ -315,10 +522,11 @@ export function RoomPage({ code, initialView = "running", onNavigate }: RoomPage
           </div>
 
           <TypingStage
-            text={DEMO_RACE_TEXT}
+            text={activeText}
             typed={typed}
             onChange={handleTypingChange}
             opponents={opponents}
+            disabled={submittedFinish}
             label={`Zone de frappe du salon ${normalizedCode}`}
           />
 
@@ -336,7 +544,7 @@ export function RoomPage({ code, initialView = "running", onNavigate }: RoomPage
         </div>
       )}
 
-      {view === "finished" && (
+      {room !== null && currentStatus === "finished" && (
         <div className="flex flex-col gap-6 border-t border-[color:var(--color-border)] pt-8">
           <div className="flex flex-col gap-1">
             <h2 className="text-lg font-medium text-foreground">Podium de la manche</h2>
@@ -367,48 +575,55 @@ export function RoomPage({ code, initialView = "running", onNavigate }: RoomPage
                 </tr>
               </thead>
               <tbody className="divide-y divide-[color:var(--color-border)]">
-                {DEMO_PODIUM.map((racer, index) => (
-                  <tr key={racer.id} className="h-12">
-                    <td
-                      className={cn(
-                        "py-3 pr-4 font-mono tabular-nums",
-                        index === 0 ? "font-medium text-primary" : "text-secondary",
-                      )}
-                    >
-                      {index + 1}
-                    </td>
-                    <td className="py-3 pr-4 font-medium text-foreground">
-                      <span className="inline-flex items-center gap-2.5">
-                        <span
-                          className={cn("h-2 w-2 rounded-full", DOT_CLASS[racer.color])}
-                          aria-hidden="true"
-                        />
-                        <span>
-                          {racer.pseudo}
-                          {racer.isLocal ? " (vous)" : ""}
+                {room.podium.map((entry) => {
+                  const isLocal =
+                    localPseudo !== null &&
+                    entry.pseudo.toLowerCase() === localPseudo.toLowerCase();
+                  return (
+                    <tr key={entry.pseudo} className="h-12">
+                      <td
+                        className={cn(
+                          "py-3 pr-4 font-mono tabular-nums",
+                          entry.rank === 1 ? "font-medium text-primary" : "text-secondary",
+                        )}
+                      >
+                        {entry.rank}
+                      </td>
+                      <td className="py-3 pr-4 font-medium text-foreground">
+                        <span className="inline-flex items-center gap-2.5">
+                          <span
+                            className={cn("h-2 w-2 rounded-full", DOT_CLASS[entry.color])}
+                            aria-hidden="true"
+                          />
+                          <span>
+                            {entry.pseudo}
+                            {isLocal ? " (vous)" : ""}
+                          </span>
                         </span>
-                      </span>
-                    </td>
-                    <td className="py-3 pr-4 text-right font-mono tabular-nums text-foreground">
-                      {racer.wpm}
-                    </td>
-                    <td className="py-3 pr-4 text-right font-mono tabular-nums text-secondary">
-                      {racer.accuracy} %
-                    </td>
-                    <td className="py-3 text-right font-mono tabular-nums text-secondary">
-                      {racer.finishedSeconds !== null ? `${racer.finishedSeconds.toFixed(1)} s` : "—"}
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className="py-3 pr-4 text-right font-mono tabular-nums text-foreground">
+                        {entry.wpm}
+                      </td>
+                      <td className="py-3 pr-4 text-right font-mono tabular-nums text-secondary">
+                        {entry.accuracy}&#160;%
+                      </td>
+                      <td className="py-3 text-right font-mono tabular-nums text-secondary">
+                        {entry.finished_seconds.toFixed(1)} s
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
 
           <div className="flex flex-wrap items-center gap-3 pt-2">
-            <Button onClick={handleRestartRound}>
-              <RotateCcw className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-              <span>Nouvelle manche</span>
-            </Button>
+            {canHostActions && (
+              <Button onClick={() => void handleRestartRound()}>
+                <RotateCcw className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+                <span>Nouvelle manche</span>
+              </Button>
+            )}
             <Button variant="outline" onClick={() => onNavigate("/multi")}>
               Retour aux salons
             </Button>

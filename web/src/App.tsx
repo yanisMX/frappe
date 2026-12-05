@@ -1,10 +1,11 @@
 import { MotionConfig } from "motion/react";
 import { useEffect, useState } from "react";
 
+import type { RoomSession } from "@/lib/api";
+import { cn } from "@/lib/utils";
 import { MultiPage } from "@/pages/MultiPage";
 import { RoomPage } from "@/pages/RoomPage";
 import { SoloPage } from "@/pages/SoloPage";
-import { cn } from "@/lib/utils";
 
 interface AppProps {
   initialPath?: string;
@@ -19,9 +20,11 @@ function parseRoute(fullPath: string): {
 }
 
 export function App({ initialPath }: AppProps) {
-  const [locationPath, setLocationPath] = useState<string>(() =>
-    initialPath ?? `${window.location.pathname}${window.location.search}`,
+  const [locationPath, setLocationPath] = useState<string>(
+    () => initialPath ?? `${window.location.pathname}${window.location.search}`,
   );
+  // Les jetons de participants vivent uniquement en mémoire React (jamais dans localStorage/sessionStorage).
+  const [roomSessions, setRoomSessions] = useState<Record<string, RoomSession>>({});
 
   useEffect(() => {
     if (initialPath !== undefined) {
@@ -41,11 +44,19 @@ export function App({ initialPath }: AppProps) {
     setLocationPath(nextPath);
   }
 
+  function saveRoomSession(session: RoomSession) {
+    setRoomSessions((prev) => ({
+      ...prev,
+      [session.code.toUpperCase()]: session,
+    }));
+  }
+
   const { pathname, search } = parseRoute(locationPath);
   const roomMatch = /^\/salon\/([a-zA-Z0-9]+)\/?$/.exec(pathname);
   const isMulti = pathname === "/multi" || roomMatch !== null;
   const searchParams = new URLSearchParams(search);
   const initialRoomView = searchParams.get("etat") === "attente" ? "waiting" : "running";
+  const roomCode = roomMatch ? roomMatch[1].toUpperCase() : null;
 
   return (
     <MotionConfig reducedMotion="user">
@@ -117,15 +128,17 @@ export function App({ initialPath }: AppProps) {
         </header>
 
         <main id="contenu-principal" className="flex-1">
-          {roomMatch ? (
+          {roomCode !== null ? (
             <RoomPage
-              key={`${roomMatch[1]}-${initialRoomView}`}
-              code={roomMatch[1]}
+              key={`${roomCode}-${initialRoomView}`}
+              code={roomCode}
+              session={roomSessions[roomCode] ?? null}
+              onSessionChange={saveRoomSession}
               initialView={initialRoomView}
               onNavigate={navigate}
             />
           ) : pathname === "/multi" ? (
-            <MultiPage onNavigate={navigate} />
+            <MultiPage onNavigate={navigate} onRoomJoined={saveRoomSession} />
           ) : (
             <SoloPage />
           )}
