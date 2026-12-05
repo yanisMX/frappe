@@ -24,3 +24,5 @@ Format : date heure | outil/modèle | ticket | phase | action | état
 - 2026-12-05 11:47 | antigravity/gemini-4 | frappe/02 | security-review | advance accepté (security-2) | done
 - 2026-12-05 11:47 | antigravity/gemini-4 | frappe/03 | ready | next : lancer factory-developer | en cours
 - 2026-12-05 11:50 | antigravity/gemini-4 | frappe/03 | ready | advance accepté (red) | code
+- 2026-12-05 11:50 | antigravity/gemini-4 | frappe/03 | code | next : lancer factory-developer | en cours
+- 2026-12-05 15:20 | antigravity/gemini-4 | frappe/03 | code | advance refusé (attempt-1, raisons dans le commit) | code
