@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { TypingStage } from "@/components/TypingStage";
 import { Button } from "@/components/ui/button";
 import { SOLO_STAGES, type SoloStage } from "@/data/mockData";
+import { type ApiStage, fetchStages, submitStageScore } from "@/lib/api";
 import {
   computeMetrics,
   formatChrono,
@@ -23,6 +24,19 @@ interface RunOutcome {
   unlockedNext: number | null;
 }
 
+function mapApiStage(stage: ApiStage): SoloStage {
+  return {
+    id: stage.id,
+    title: stage.title,
+    subtitle: stage.subtitle,
+    minWpm: stage.min_wpm,
+    minAccuracy: stage.min_accuracy,
+    text: stage.text,
+    bestWpm: stage.best_score?.wpm ?? null,
+    bestPseudo: stage.best_score?.pseudo ?? null,
+  };
+}
+
 export function SoloPage() {
   const [pseudo, setPseudo] = useState<string>(() => readStoredPseudo());
   const [stages, setStages] = useState<SoloStage[]>(SOLO_STAGES);
@@ -33,6 +47,22 @@ export function SoloPage() {
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
   const [outcome, setOutcome] = useState<RunOutcome | null>(null);
 
+  useEffect(() => {
+    let active = true;
+    fetchStages()
+      .then((apiStages) => {
+        if (active && apiStages.length > 0) {
+          setStages(apiStages.map(mapApiStage));
+        }
+      })
+      .catch(() => {
+        // Garde le corpus local si l'API n'est pas joignable (ex. mode aperçu statique).
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const activeStage = stages.find((stage) => stage.id === activeStageId) ?? stages[0];
   const isRunning = startedAt !== null && outcome === null;
 
@@ -41,7 +71,7 @@ export function SoloPage() {
       return;
     }
     const timer = window.setInterval(() => {
-      setElapsedSeconds((Date.now() - startedAt) / 1000);
+      setElapsedSeconds((performance.now() - startedAt) / 1000);
     }, 100);
     return () => window.clearInterval(timer);
   }, [isRunning, startedAt]);
@@ -76,19 +106,20 @@ export function SoloPage() {
     if (outcome !== null) {
       return;
     }
-    const now = Date.now();
-    const effectiveStart = startedAt ?? (nextTyped.length > 0 ? now : null);
-    if (startedAt === null && nextTyped.length > 0) {
-      setStartedAt(now);
+    let effectiveStart = startedAt;
+    if (effectiveStart === null && nextTyped.length > 0) {
+      effectiveStart = performance.now();
+      setStartedAt(effectiveStart);
     }
     setTyped(nextTyped);
 
     if (nextTyped.length >= activeStage.text.length && effectiveStart !== null) {
-      const finalSeconds = Math.max(0.25, (now - effectiveStart) / 1000);
+      const finalSeconds = Math.max(0.25, (performance.now() - effectiveStart) / 1000);
       setElapsedSeconds(finalSeconds);
       const finalMetrics = computeMetrics(activeStage.text, nextTyped, finalSeconds);
+      const boundedWpm = Math.min(300, finalMetrics.wpm);
       const passed =
-        finalMetrics.wpm >= activeStage.minWpm &&
+        boundedWpm >= activeStage.minWpm &&
         finalMetrics.accuracy >= activeStage.minAccuracy;
 
       let unlockedNext: number | null = null;
@@ -99,26 +130,37 @@ export function SoloPage() {
       }
 
       if (passed) {
-        setStages((prev) =>
-          prev.map((stage) => {
-            if (stage.id !== activeStage.id) {
-              return stage;
-            }
-            if (stage.bestWpm === null || finalMetrics.wpm > stage.bestWpm) {
-              return {
-                ...stage,
-                bestWpm: finalMetrics.wpm,
-                bestPseudo: pseudo.trim() || "Anonyme",
-              };
-            }
-            return stage;
-          }),
-        );
+        const cleanPseudo = pseudo.trim() || "Anonyme";
+        submitStageScore(activeStage.id, {
+          pseudo: cleanPseudo,
+          wpm: boundedWpm,
+          accuracy: finalMetrics.accuracy,
+        })
+          .then((saved) => {
+            setStages((prev) =>
+              prev.map((stage) => {
+                if (stage.id !== activeStage.id) {
+                  return stage;
+                }
+                if (saved.is_new_record || stage.bestWpm === null) {
+                  return {
+                    ...stage,
+                    bestWpm: saved.best_wpm,
+                    bestPseudo: saved.pseudo,
+                  };
+                }
+                return stage;
+              }),
+            );
+          })
+          .catch(() => {
+            // Erreur réseau silencieuse : la progression locale reste enregistrée.
+          });
       }
 
       setOutcome({
         passed,
-        wpm: finalMetrics.wpm,
+        wpm: boundedWpm,
         accuracy: finalMetrics.accuracy,
         elapsedSeconds: finalSeconds,
         unlockedNext,
@@ -176,8 +218,7 @@ export function SoloPage() {
                   onClick={() => selectStage(stage.id)}
                   className={cn(
                     "flex h-full w-full flex-col justify-between gap-3 rounded-lg border px-3.5 py-3 text-left transition-colors duration-150",
-                    isActive &&
-                      "border-primary/70 bg-surface-raised text-foreground",
+                    isActive && "border-primary/70 bg-surface-raised text-foreground",
                     !isActive &&
                       isUnlocked &&
                       "border-[color:var(--color-border)] bg-surface text-foreground hover:border-[color:var(--color-border-strong)] hover:bg-surface-raised cursor-pointer",
@@ -195,9 +236,17 @@ export function SoloPage() {
                       Palier {stage.id}
                     </span>
                     {isCompleted ? (
-                      <Check className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} aria-label="Débloqué" />
+                      <Check
+                        className="h-3.5 w-3.5 text-primary"
+                        strokeWidth={1.75}
+                        aria-label="Débloqué"
+                      />
                     ) : !isUnlocked ? (
-                      <Lock className="h-3.5 w-3.5 text-muted" strokeWidth={1.5} aria-label="Verrouillé" />
+                      <Lock
+                        className="h-3.5 w-3.5 text-muted"
+                        strokeWidth={1.5}
+                        aria-label="Verrouillé"
+                      />
                     ) : (
                       <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden="true" />
                     )}
@@ -300,7 +349,7 @@ export function SoloPage() {
               </p>
               {outcome.passed && activeStage.id < stages.length && (
                 <Button size="sm" onClick={() => selectStage(activeStage.id + 1)}>
-                  Passer au palier {activeStage.id + 1}
+                  Palier suivant
                 </Button>
               )}
             </div>

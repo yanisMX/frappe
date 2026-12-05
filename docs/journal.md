@@ -8,3 +8,5 @@ Format : date heure | outil/modèle | ticket | phase | action | état
 - 2026-12-05 11:26 | antigravity/gemini-4 | frappe/mockup | ready | validation : spec, maquette et tickets | ouverts
 - 2026-12-05 11:26 | antigravity/gemini-4 | frappe/01 | ready | next : lancer factory-developer | en cours
 - 2026-12-05 11:28 | antigravity/gemini-4 | frappe/01 | ready | advance accepté (red) | code
+- 2026-12-05 11:29 | antigravity/gemini-4 | frappe/01 | code | next : lancer factory-developer | en cours
+- 2026-12-05 11:32 | antigravity/gemini-4 | frappe/01 | code | advance accepté (green) | done
