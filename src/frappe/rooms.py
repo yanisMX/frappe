@@ -73,9 +73,9 @@ class RoomConflictError(RoomError):
 @dataclass
 class Participant:
     pseudo: str
-    token: str
-    is_host: bool
-    color: str
+    token: str = field(repr=False)
+    is_host: bool = False
+    color: str = "amber"
     cursor: int = 0
     wpm: int = 0
     accuracy: int = 100
@@ -182,9 +182,10 @@ def authenticate(room: RoomState, token: str | None) -> Participant:
     """Identifie le participant uniquement à partir de son jeton opaque (C01)."""
     if not token or not isinstance(token, str):
         raise RoomAuthError("Jeton de participant requis")
+    token_bytes = token.encode("utf-8")
     matched: Participant | None = None
     for participant in room.participants:
-        if secrets.compare_digest(participant.token, token):
+        if secrets.compare_digest(participant.token.encode("utf-8"), token_bytes):
             matched = participant
     if matched is None:
         raise RoomAuthError("Jeton de participant invalide")
