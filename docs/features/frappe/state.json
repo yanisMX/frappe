@@ -3,21 +3,21 @@
   "mockup": "done",
   "tickets": {
     "01": {
-      "phase": "draft",
+      "phase": "code",
       "security_boundary": false,
       "review_cycles": 0,
       "security_cycles": 0,
       "attempts": 0
     },
     "02": {
-      "phase": "draft",
+      "phase": "ready",
       "security_boundary": true,
       "review_cycles": 0,
       "security_cycles": 0,
       "attempts": 0
     },
     "03": {
-      "phase": "draft",
+      "phase": "ready",
       "security_boundary": true,
       "review_cycles": 0,
       "security_cycles": 0,

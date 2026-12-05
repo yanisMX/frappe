@@ -1,6 +1,6 @@
 # 01: Moteur de frappe et parcours solo progressif
 
-Status: ready
+Status: in-progress
 Blocked by: None
 Spec stories: 1, 2, 3, 4, 5
 Security boundary: no
