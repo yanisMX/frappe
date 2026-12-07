@@ -95,7 +95,7 @@ export function App({ initialPath }: AppProps) {
                   !isMulti ? "text-foreground" : "text-secondary hover:text-foreground",
                 )}
               >
-                Parcours
+                Solo
                 {!isMulti && (
                   <span
                     aria-hidden="true"

@@ -64,3 +64,7 @@ Format : date heure | outil/modèle | ticket | phase | action | état
 - Temps : 3008 min depuis la première ligne de la fonctionnalité au journal
 
 - 2026-12-07 13:16 | antigravity/gemini-4 | frappe/final | final-review | advance accepté (final-review-2) | done
+- 2026-12-07 13:21 | antigravity/gemini-4 | -/- | - | site setup : dépôt privé yanisMX/frappe et clé créés | -
+- 2026-12-07 13:21 | antigravity/gemini-4 | -/- | - | site setup : inscrit au socle (97ed72c) | -
+- 2026-12-07 13:25 | antigravity/gemini-4 | frappe/- | - | déploiement : 804744e en production | en ligne
+- 2026-12-07 13:25 | antigravity/gemini-4 | frappe/- | publish | dépôt passé en public (scan gitleaks vert) | public

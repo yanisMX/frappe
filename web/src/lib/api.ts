@@ -1,9 +1,27 @@
 import type { CursorColor } from "@/data/mockData";
+import type { SoloDuration } from "@/lib/typing";
 
 export interface ApiBestScore {
   wpm: number;
   accuracy: number;
   pseudo: string;
+}
+
+export interface ApiSoloTextResponse {
+  duration: SoloDuration;
+  punctuation: boolean;
+  text: string;
+  best_score: ApiBestScore | null;
+}
+
+export interface SubmitSoloScoreResponse {
+  duration: SoloDuration;
+  punctuation: boolean;
+  pseudo: string;
+  wpm: number;
+  accuracy: number;
+  is_new_record: boolean;
+  best_wpm: number;
 }
 
 export interface ApiStage {
@@ -79,6 +97,42 @@ async function readErrorMessage(response: Response, fallback: string): Promise<s
     // Corps non JSON.
   }
   return fallback;
+}
+
+export async function fetchSoloText(
+  duration: SoloDuration,
+  punctuation: boolean,
+): Promise<ApiSoloTextResponse> {
+  const params = new URLSearchParams({
+    duration: String(duration),
+    punctuation: String(punctuation),
+  });
+  const response = await fetch(`/api/solo/text?${params.toString()}`, {
+    credentials: "same-origin",
+  });
+  if (!response.ok) {
+    throw new Error(`Impossible de charger les mots (${response.status})`);
+  }
+  return (await response.json()) as ApiSoloTextResponse;
+}
+
+export async function submitSoloScore(payload: {
+  duration: SoloDuration;
+  punctuation: boolean;
+  pseudo: string;
+  wpm: number;
+  accuracy: number;
+}): Promise<SubmitSoloScoreResponse> {
+  const response = await fetch("/api/solo/scores", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new Error(`Impossible d'enregistrer le score (${response.status})`);
+  }
+  return (await response.json()) as SubmitSoloScoreResponse;
 }
 
 export async function fetchStages(): Promise<ApiStage[]> {

@@ -4,10 +4,10 @@ import { describe, expect, it } from "vitest";
 import { App } from "@/App";
 
 describe("Maquette frappe", () => {
-  it("affiche la page d'accueil du parcours solo", () => {
+  it("affiche la page d'accueil de frappe chronométrée", () => {
     render(<App initialPath="/" />);
     expect(
-      screen.getByRole("heading", { level: 1, name: "Parcours de frappe" }),
+      screen.getByRole("heading", { level: 1, name: "Frappe chronométrée" }),
     ).toBeInTheDocument();
   });
 

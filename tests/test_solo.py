@@ -171,3 +171,62 @@ def test_critere_4_post_score_refuse_entrees_invalides_sans_ecrire(
         engine.validate_score_payload(1, "Camille", 301, 95)
     with pytest.raises(ValueError):
         engine.validate_score_payload(1, "Camille", 50, 105)
+
+
+def test_solo_text_aleatoire_durees_et_ponctuation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """GET /api/solo/text génère des mots aléatoires différents pour 15/30/60 s et ponctuation."""
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "solo_timed.db"))
+    client = TestClient(app)
+
+    for duration in (15, 30, 60):
+        res_a = client.get(f"/api/solo/text?duration={duration}&punctuation=false")
+        res_b = client.get(f"/api/solo/text?duration={duration}&punctuation=false")
+        assert res_a.status_code == 200
+        assert res_b.status_code == 200
+        text_a = res_a.json()["text"]
+        text_b = res_b.json()["text"]
+        assert isinstance(text_a, str) and len(text_a.split()) >= 25
+        assert text_a != text_b
+        assert res_a.json()["best_score"] is None
+
+    punct_res = client.get("/api/solo/text?duration=30&punctuation=true")
+    assert punct_res.status_code == 200
+    punct_text = punct_res.json()["text"]
+    assert any(ch in punct_text for ch in ",.;:?")
+    assert any(ch.isupper() for ch in punct_text)
+
+    # Durée invalide refusée (422)
+    assert client.get("/api/solo/text?duration=45").status_code == 422
+
+
+def test_solo_scores_par_mode_et_validation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """POST /api/solo/scores persiste le record par mode et refuse les entrées invalides."""
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "solo_timed.db"))
+    client = TestClient(app)
+
+    created = client.post(
+        "/api/solo/scores",
+        json={"duration": 30, "punctuation": True, "pseudo": "Camille", "wpm": 74, "accuracy": 98},
+    )
+    assert created.status_code == 201
+    assert created.json()["is_new_record"] is True
+    assert created.json()["best_wpm"] == 74
+
+    # Le record est visible sur le mode (30, True) mais reste null sur (30, False)
+    with_punct = client.get("/api/solo/text?duration=30&punctuation=true").json()
+    without_punct = client.get("/api/solo/text?duration=30&punctuation=false").json()
+    assert with_punct["best_score"] == {"wpm": 74, "accuracy": 98, "pseudo": "Camille"}
+    assert without_punct["best_score"] is None
+
+    # Refus 422 sur entrées invalides
+    for bad in (
+        {"duration": 20, "punctuation": False, "pseudo": "Camille", "wpm": 50, "accuracy": 95},
+        {"duration": 30, "punctuation": False, "pseudo": "", "wpm": 50, "accuracy": 95},
+        {"duration": 30, "punctuation": False, "pseudo": "Camille", "wpm": 301, "accuracy": 95},
+        {"duration": 30, "punctuation": False, "pseudo": "Camille", "wpm": 50, "accuracy": 105},
+    ):
+        assert client.post("/api/solo/scores", json=bad).status_code == 422

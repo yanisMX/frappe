@@ -1,100 +1,159 @@
-import { Check, Lock, RotateCcw, User } from "lucide-react";
+import { Quote, RotateCcw, User } from "lucide-react";
 import { motion } from "motion/react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { TypingStage } from "@/components/TypingStage";
 import { Button } from "@/components/ui/button";
-import { SOLO_STAGES, type SoloStage } from "@/data/mockData";
-import { type ApiStage, fetchStages, submitStageScore } from "@/lib/api";
+import { type ApiBestScore, fetchSoloText, submitSoloScore } from "@/lib/api";
 import {
-  computeMetrics,
+  computeMetricsFromCounts,
+  countCorrectChars,
   formatChrono,
+  generateLocalSoloText,
   readStoredPseudo,
-  readUnlockedStage,
+  SOLO_DURATIONS,
+  type SoloDuration,
+  splitIntoBlocks,
   writeStoredPseudo,
-  writeUnlockedStage,
 } from "@/lib/typing";
 import { cn } from "@/lib/utils";
 
-interface RunOutcome {
-  passed: boolean;
+interface RunSummary {
   wpm: number;
   accuracy: number;
-  elapsedSeconds: number;
-  unlockedNext: number | null;
-}
-
-function mapApiStage(stage: ApiStage): SoloStage {
-  return {
-    id: stage.id,
-    title: stage.title,
-    subtitle: stage.subtitle,
-    minWpm: stage.min_wpm,
-    minAccuracy: stage.min_accuracy,
-    text: stage.text,
-    bestWpm: stage.best_score?.wpm ?? null,
-    bestPseudo: stage.best_score?.pseudo ?? null,
-  };
+  correctChars: number;
+  isNewRecord: boolean;
 }
 
 export function SoloPage() {
   const [pseudo, setPseudo] = useState<string>(() => readStoredPseudo());
-  const [stages, setStages] = useState<SoloStage[]>(SOLO_STAGES);
-  const [unlockedStage, setUnlockedStage] = useState<number>(() => readUnlockedStage());
-  const [activeStageId, setActiveStageId] = useState<number>(1);
+  const [duration, setDuration] = useState<SoloDuration>(30);
+  const [punctuation, setPunctuation] = useState<boolean>(false);
+  const [blocks, setBlocks] = useState<string[]>(() => [generateLocalSoloText(false, 28)]);
+  const [blockIndex, setBlockIndex] = useState<number>(0);
   const [typed, setTyped] = useState<string>("");
+  const [bankedCorrect, setBankedCorrect] = useState<number>(0);
+  const [bankedTotal, setBankedTotal] = useState<number>(0);
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
-  const [outcome, setOutcome] = useState<RunOutcome | null>(null);
+  const [bestScore, setBestScore] = useState<ApiBestScore | null>(null);
+  const [summary, setSummary] = useState<RunSummary | null>(null);
+  const [reloadNonce, setReloadNonce] = useState<number>(0);
+
+  const runStateRef = useRef({
+    bankedCorrect: 0,
+    bankedTotal: 0,
+    typed: "",
+    currentText: "",
+    pseudo: "",
+    duration: 30 as SoloDuration,
+    punctuation: false,
+    finished: false,
+  });
+
+  const currentText = blocks[blockIndex] ?? blocks[0] ?? "";
+  const isRunning = startedAt !== null && summary === null;
+  const hasStarted = startedAt !== null || typed.length > 0;
+
+  runStateRef.current = {
+    bankedCorrect,
+    bankedTotal,
+    typed,
+    currentText,
+    pseudo,
+    duration,
+    punctuation,
+    finished: summary !== null,
+  };
 
   useEffect(() => {
     let active = true;
-    fetchStages()
-      .then((apiStages) => {
-        if (active && apiStages.length > 0) {
-          setStages(apiStages.map(mapApiStage));
+    fetchSoloText(duration, punctuation)
+      .then((data) => {
+        if (!active) {
+          return;
         }
+        const nextBlocks = splitIntoBlocks(data.text, 28);
+        setBlocks(nextBlocks);
+        setBlockIndex(0);
+        setBestScore(data.best_score);
       })
       .catch(() => {
-        // Garde le corpus local si l'API n'est pas joignable (ex. mode aperçu statique).
+        // Mode aperçu statique sans backend : garde le texte aléatoire local.
       });
     return () => {
       active = false;
     };
-  }, []);
-
-  const activeStage = stages.find((stage) => stage.id === activeStageId) ?? stages[0];
-  const isRunning = startedAt !== null && outcome === null;
+  }, [duration, punctuation, reloadNonce]);
 
   useEffect(() => {
     if (!isRunning || startedAt === null) {
       return;
     }
     const timer = window.setInterval(() => {
-      setElapsedSeconds((performance.now() - startedAt) / 1000);
+      const elapsed = (performance.now() - startedAt) / 1000;
+      if (elapsed >= duration) {
+        window.clearInterval(timer);
+        const snap = runStateRef.current;
+        if (snap.finished) {
+          return;
+        }
+        setElapsedSeconds(duration);
+        const totalCorrect = snap.bankedCorrect + countCorrectChars(snap.currentText, snap.typed);
+        const totalTyped = snap.bankedTotal + snap.typed.length;
+        const finalMetrics = computeMetricsFromCounts(totalCorrect, totalTyped, snap.duration);
+        const boundedWpm = Math.min(300, finalMetrics.wpm);
+        setSummary({
+          wpm: boundedWpm,
+          accuracy: finalMetrics.accuracy,
+          correctChars: totalCorrect,
+          isNewRecord: false,
+        });
+
+        if (totalTyped > 0) {
+          const cleanPseudo = snap.pseudo.trim() || "Anonyme";
+          submitSoloScore({
+            duration: snap.duration,
+            punctuation: snap.punctuation,
+            pseudo: cleanPseudo,
+            wpm: boundedWpm,
+            accuracy: finalMetrics.accuracy,
+          })
+            .then((saved) => {
+              setSummary((prev) =>
+                prev ? { ...prev, isNewRecord: saved.is_new_record } : prev,
+              );
+              if (saved.is_new_record) {
+                setBestScore({
+                  wpm: saved.best_wpm,
+                  accuracy: saved.accuracy,
+                  pseudo: saved.pseudo,
+                });
+              }
+            })
+            .catch(() => {
+              // Erreur réseau silencieuse : le résultat reste affiché.
+            });
+        }
+      } else {
+        setElapsedSeconds(elapsed);
+      }
     }, 100);
     return () => window.clearInterval(timer);
-  }, [isRunning, startedAt]);
+  }, [isRunning, startedAt, duration]);
 
-  const metrics = computeMetrics(activeStage.text, typed, elapsedSeconds);
-  const hasStarted = typed.length > 0;
-
-  function resetRun() {
+  function startFreshSession(nextDuration: SoloDuration, nextPunctuation: boolean) {
+    setDuration(nextDuration);
+    setPunctuation(nextPunctuation);
+    setBlocks([generateLocalSoloText(nextPunctuation, 28)]);
+    setBlockIndex(0);
     setTyped("");
+    setBankedCorrect(0);
+    setBankedTotal(0);
     setStartedAt(null);
     setElapsedSeconds(0);
-    setOutcome(null);
-  }
-
-  function selectStage(stageId: number) {
-    if (stageId > unlockedStage) {
-      return;
-    }
-    setActiveStageId(stageId);
-    setTyped("");
-    setStartedAt(null);
-    setElapsedSeconds(0);
-    setOutcome(null);
+    setSummary(null);
+    setReloadNonce((prev) => prev + 1);
   }
 
   function handlePseudoChange(next: string) {
@@ -103,70 +162,39 @@ export function SoloPage() {
   }
 
   function handleTypingChange(nextTyped: string) {
-    if (outcome !== null) {
+    if (summary !== null) {
       return;
     }
-    let effectiveStart = startedAt;
-    if (effectiveStart === null && nextTyped.length > 0) {
-      effectiveStart = performance.now();
-      setStartedAt(effectiveStart);
+    if (startedAt === null && nextTyped.length > 0) {
+      setStartedAt(performance.now());
     }
+
+    if (nextTyped.length >= currentText.length && currentText.length > 0) {
+      const addedCorrect = countCorrectChars(currentText, nextTyped);
+      setBankedCorrect((prev) => prev + addedCorrect);
+      setBankedTotal((prev) => prev + nextTyped.length);
+      setTyped("");
+      if (blockIndex + 1 < blocks.length) {
+        setBlockIndex((prev) => prev + 1);
+      } else {
+        const extraBlock = generateLocalSoloText(punctuation, 28);
+        setBlocks((prev) => [...prev, extraBlock]);
+        setBlockIndex((prev) => prev + 1);
+      }
+      return;
+    }
+
     setTyped(nextTyped);
-
-    if (nextTyped.length >= activeStage.text.length && effectiveStart !== null) {
-      const finalSeconds = Math.max(0.25, (performance.now() - effectiveStart) / 1000);
-      setElapsedSeconds(finalSeconds);
-      const finalMetrics = computeMetrics(activeStage.text, nextTyped, finalSeconds);
-      const boundedWpm = Math.min(300, finalMetrics.wpm);
-      const passed =
-        boundedWpm >= activeStage.minWpm &&
-        finalMetrics.accuracy >= activeStage.minAccuracy;
-
-      let unlockedNext: number | null = null;
-      if (passed && activeStage.id < stages.length && activeStage.id + 1 > unlockedStage) {
-        unlockedNext = activeStage.id + 1;
-        setUnlockedStage(unlockedNext);
-        writeUnlockedStage(unlockedNext);
-      }
-
-      if (passed) {
-        const cleanPseudo = pseudo.trim() || "Anonyme";
-        submitStageScore(activeStage.id, {
-          pseudo: cleanPseudo,
-          wpm: boundedWpm,
-          accuracy: finalMetrics.accuracy,
-        })
-          .then((saved) => {
-            setStages((prev) =>
-              prev.map((stage) => {
-                if (stage.id !== activeStage.id) {
-                  return stage;
-                }
-                if (saved.is_new_record || stage.bestWpm === null) {
-                  return {
-                    ...stage,
-                    bestWpm: saved.best_wpm,
-                    bestPseudo: saved.pseudo,
-                  };
-                }
-                return stage;
-              }),
-            );
-          })
-          .catch(() => {
-            // Erreur réseau silencieuse : la progression locale reste enregistrée.
-          });
-      }
-
-      setOutcome({
-        passed,
-        wpm: boundedWpm,
-        accuracy: finalMetrics.accuracy,
-        elapsedSeconds: finalSeconds,
-        unlockedNext,
-      });
-    }
   }
+
+  const currentCorrect = bankedCorrect + countCorrectChars(currentText, typed);
+  const currentTotal = bankedTotal + typed.length;
+  const metrics = computeMetricsFromCounts(
+    currentCorrect,
+    currentTotal,
+    Math.max(0.25, elapsedSeconds),
+  );
+  const remainingSeconds = Math.max(0, duration - elapsedSeconds);
 
   return (
     <motion.section
@@ -178,10 +206,10 @@ export function SoloPage() {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-1">
           <h1 className="text-2xl font-medium tracking-[-0.02em] text-foreground sm:text-3xl">
-            Parcours de frappe
+            Frappe chronométrée
           </h1>
           <p className="text-sm text-secondary">
-            Six paliers en français pour travailler la régularité et la vitesse au clavier
+            Nouveaux mots français à chaque rafraîchissement, mode libre ou ponctuation
           </p>
         </div>
 
@@ -202,86 +230,70 @@ export function SoloPage() {
         </div>
       </div>
 
-      <nav aria-label="Paliers du parcours solo">
-        <ol className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-          {stages.map((stage) => {
-            const isUnlocked = stage.id <= unlockedStage;
-            const isActive = stage.id === activeStage.id;
-            const isCompleted = stage.id < unlockedStage;
-
-            return (
-              <li key={stage.id}>
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="inline-flex w-fit flex-wrap items-center gap-1 rounded-lg border border-[color:var(--color-border)] bg-surface p-1">
+          <div role="group" aria-label="Durée de la partie" className="inline-flex items-center gap-1">
+            {SOLO_DURATIONS.map((sec) => {
+              const active = duration === sec;
+              return (
                 <button
+                  key={sec}
                   type="button"
-                  disabled={!isUnlocked}
-                  aria-current={isActive ? "step" : undefined}
-                  onClick={() => selectStage(stage.id)}
+                  aria-pressed={active}
+                  onClick={() => startFreshSession(sec, punctuation)}
                   className={cn(
-                    "flex h-full w-full flex-col justify-between gap-3 rounded-lg border px-3.5 py-3 text-left transition-colors duration-150",
-                    isActive && "border-primary/70 bg-surface-raised text-foreground",
-                    !isActive &&
-                      isUnlocked &&
-                      "border-[color:var(--color-border)] bg-surface text-foreground hover:border-[color:var(--color-border-strong)] hover:bg-surface-raised cursor-pointer",
-                    !isUnlocked &&
-                      "border-[color:var(--color-border)] bg-background text-muted cursor-not-allowed opacity-75",
+                    "rounded-md px-3 py-1.5 font-mono text-xs font-medium tabular-nums transition-colors duration-150 cursor-pointer",
+                    active
+                      ? "bg-surface-raised text-primary"
+                      : "text-secondary hover:text-foreground",
                   )}
                 >
-                  <div className="flex items-center justify-between">
-                    <span
-                      className={cn(
-                        "font-mono text-xs tabular-nums",
-                        isActive ? "text-primary" : "text-secondary",
-                      )}
-                    >
-                      Palier {stage.id}
-                    </span>
-                    {isCompleted ? (
-                      <Check
-                        className="h-3.5 w-3.5 text-primary"
-                        strokeWidth={1.75}
-                        aria-label="Débloqué"
-                      />
-                    ) : !isUnlocked ? (
-                      <Lock
-                        className="h-3.5 w-3.5 text-muted"
-                        strokeWidth={1.5}
-                        aria-label="Verrouillé"
-                      />
-                    ) : (
-                      <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden="true" />
-                    )}
-                  </div>
-
-                  <div className="space-y-1">
-                    <p className="text-sm font-medium leading-snug">{stage.title}</p>
-                    <p className="font-mono text-xs tabular-nums text-secondary">
-                      {stage.minWpm} WPM · {stage.minAccuracy} %
-                    </p>
-                  </div>
+                  {sec}&#160;s
                 </button>
-              </li>
-            );
-          })}
-        </ol>
-      </nav>
+              );
+            })}
+          </div>
 
-      <div className="flex flex-col gap-6 pt-2">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-          <div className="space-y-1">
-            <h2 className="text-base font-medium text-foreground">
-              {activeStage.title}
-              <span className="ml-2 font-normal text-secondary">— {activeStage.subtitle}</span>
-            </h2>
-            <p className="flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-xs tabular-nums text-secondary">
-              <span>
-                Seuil requis : {activeStage.minWpm} WPM et {activeStage.minAccuracy}&#160;%
-              </span>
-              {activeStage.bestWpm !== null && (
-                <span className="text-muted">
-                  Record : {activeStage.bestWpm} WPM ({activeStage.bestPseudo})
-                </span>
+          <span
+            aria-hidden="true"
+            className="mx-1 h-4 w-px bg-[color:var(--color-border-strong)]"
+          />
+
+          <button
+            type="button"
+            aria-pressed={punctuation}
+            onClick={() => startFreshSession(duration, !punctuation)}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors duration-150 cursor-pointer",
+              punctuation
+                ? "bg-surface-raised text-primary"
+                : "text-secondary hover:text-foreground",
+            )}
+          >
+            <Quote className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+            <span>Ponctuation</span>
+          </button>
+        </div>
+
+        <p className="font-mono text-xs tabular-nums text-secondary">
+          {bestScore !== null
+            ? `Record ${duration}\u00A0s${punctuation ? " · ponctuation" : ""} : ${bestScore.wpm} WPM (${bestScore.pseudo})`
+            : `Aucun record sur ${duration}\u00A0s${punctuation ? " · ponctuation" : ""}`}
+        </p>
+      </div>
+
+      <div className="flex flex-col gap-6 pt-1">
+        <div className="flex flex-wrap items-end justify-between gap-6">
+          <div className="flex flex-col">
+            <span className="text-xs text-secondary">Temps restant</span>
+            <span
+              className={cn(
+                "font-mono text-3xl font-medium leading-none tabular-nums transition-colors duration-150",
+                isRunning ? "text-primary" : "text-secondary",
               )}
-            </p>
+            >
+              {formatChrono(Math.ceil(remainingSeconds))}
+            </span>
           </div>
 
           <dl className="flex items-baseline gap-8">
@@ -293,71 +305,69 @@ export function SoloPage() {
                   hasStarted ? "text-primary" : "text-secondary",
                 )}
               >
-                {hasStarted ? metrics.wpm : 0}
+                {summary !== null ? summary.wpm : hasStarted ? metrics.wpm : 0}
               </dd>
             </div>
             <div className="flex flex-col items-end">
               <dt className="text-xs text-secondary">Précision</dt>
               <dd className="font-mono text-2xl font-normal leading-none tabular-nums text-foreground">
-                {hasStarted ? `${metrics.accuracy} %` : "—"}
-              </dd>
-            </div>
-            <div className="flex flex-col items-end">
-              <dt className="text-xs text-secondary">Temps</dt>
-              <dd className="font-mono text-2xl font-normal leading-none tabular-nums text-secondary">
-                {formatChrono(elapsedSeconds)}
+                {summary !== null
+                  ? `${summary.accuracy}\u00A0%`
+                  : hasStarted
+                    ? `${metrics.accuracy}\u00A0%`
+                    : "—"}
               </dd>
             </div>
           </dl>
         </div>
 
         <TypingStage
-          text={activeStage.text}
+          text={currentText}
           typed={typed}
           onChange={handleTypingChange}
-          onRestart={resetRun}
-          disabled={outcome !== null}
-          label={`Zone de frappe du palier ${activeStage.id} : ${activeStage.title}`}
+          onRestart={() => startFreshSession(duration, punctuation)}
+          disabled={summary !== null}
+          label={`Zone de frappe chronométrée ${duration} secondes${punctuation ? " avec ponctuation" : ""}`}
         />
 
         <div
           aria-live="polite"
           className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
         >
-          {outcome === null ? (
+          {summary === null ? (
             <p className="flex flex-wrap items-center gap-3 text-xs text-secondary">
               <span>
                 {hasStarted
                   ? "Frappe en cours"
-                  : "Le compteur WPM reste immobile jusqu'à la première touche"}
+                  : "Le chronomètre et le compteur WPM restent immobiles jusqu'à la première touche"}
               </span>
               <span className="inline-flex items-center gap-1.5 text-muted">
                 <kbd className="rounded border border-[color:var(--color-border-strong)] bg-surface px-1.5 py-0.5 font-mono text-[11px] text-secondary">
                   Échap
                 </kbd>
-                <span>Recommencer</span>
+                <span>Nouveaux mots</span>
               </span>
             </p>
           ) : (
             <div className="flex flex-wrap items-center gap-4">
               <p className="text-sm font-medium text-foreground">
-                {outcome.passed
-                  ? outcome.unlockedNext !== null
-                    ? `Palier validé — palier ${outcome.unlockedNext} débloqué`
-                    : "Palier validé"
-                  : `Seuil non atteint (${activeStage.minWpm} WPM et ${activeStage.minAccuracy} % requis)`}
+                Manche terminée : {summary.wpm} WPM · {summary.accuracy}&#160;% ·{" "}
+                {summary.correctChars} caractères justes
+                {summary.isNewRecord ? " — Nouveau record" : ""}
               </p>
-              {outcome.passed && activeStage.id < stages.length && (
-                <Button size="sm" onClick={() => selectStage(activeStage.id + 1)}>
-                  Palier suivant
-                </Button>
-              )}
+              <Button size="sm" onClick={() => startFreshSession(duration, punctuation)}>
+                Nouvelle partie
+              </Button>
             </div>
           )}
 
-          <Button variant="ghost" size="sm" onClick={resetRun}>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => startFreshSession(duration, punctuation)}
+          >
             <RotateCcw className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-            <span>Recommencer</span>
+            <span>Nouveaux mots</span>
           </Button>
         </div>
       </div>

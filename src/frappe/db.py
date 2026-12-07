@@ -36,6 +36,16 @@ def init_schema(connection: sqlite3.Connection) -> None:
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
 
+        CREATE TABLE IF NOT EXISTS solo_scores (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            duration INTEGER NOT NULL,
+            punctuation INTEGER NOT NULL,
+            pseudo TEXT NOT NULL,
+            wpm INTEGER NOT NULL,
+            accuracy INTEGER NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+
         CREATE TABLE IF NOT EXISTS rooms (
             code TEXT PRIMARY KEY,
             status TEXT NOT NULL,
@@ -110,6 +120,57 @@ def record_stage_score(
     connection.execute(
         "INSERT INTO stage_scores (stage_id, pseudo, wpm, accuracy) VALUES (?, ?, ?, ?)",
         (stage_id, pseudo, wpm, accuracy),
+    )
+    connection.commit()
+    is_new_record = previous_best is None or wpm > previous_best
+    best_wpm = wpm if previous_best is None or wpm > previous_best else previous_best
+    return is_new_record, best_wpm
+
+
+def get_best_solo_score(
+    connection: sqlite3.Connection,
+    duration: int,
+    punctuation: bool,
+) -> BestScore | None:
+    row = connection.execute(
+        """
+        SELECT pseudo, wpm, accuracy
+        FROM solo_scores
+        WHERE duration = ? AND punctuation = ?
+        ORDER BY wpm DESC, accuracy DESC, id ASC
+        LIMIT 1
+        """,
+        (duration, 1 if punctuation else 0),
+    ).fetchone()
+    if row is None:
+        return None
+    return BestScore(
+        wpm=int(row["wpm"]),
+        accuracy=int(row["accuracy"]),
+        pseudo=str(row["pseudo"]),
+    )
+
+
+def record_solo_score(
+    connection: sqlite3.Connection,
+    duration: int,
+    punctuation: bool,
+    pseudo: str,
+    wpm: int,
+    accuracy: int,
+) -> tuple[bool, int]:
+    punct_int = 1 if punctuation else 0
+    row = connection.execute(
+        "SELECT MAX(wpm) AS max_wpm FROM solo_scores WHERE duration = ? AND punctuation = ?",
+        (duration, punct_int),
+    ).fetchone()
+    previous_best: int | None = int(row["max_wpm"]) if row and row["max_wpm"] is not None else None
+    connection.execute(
+        """
+        INSERT INTO solo_scores (duration, punctuation, pseudo, wpm, accuracy)
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        (duration, punct_int, pseudo, wpm, accuracy),
     )
     connection.commit()
     is_new_record = previous_best is None or wpm > previous_best

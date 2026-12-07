@@ -9,7 +9,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect, status
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, StrictFloat, StrictInt, StrictStr
+from pydantic import BaseModel, StrictBool, StrictFloat, StrictInt, StrictStr
 
 from frappe import db, rooms, typing_engine
 
@@ -109,6 +109,14 @@ class ScoreRequest(BaseModel):
     accuracy: StrictInt
 
 
+class SoloScoreRequest(BaseModel):
+    duration: StrictInt
+    punctuation: StrictBool
+    pseudo: StrictStr
+    wpm: StrictInt
+    accuracy: StrictInt
+
+
 class PseudoRequest(BaseModel):
     pseudo: StrictStr
 
@@ -139,6 +147,69 @@ def _raise_room_http_error(exc: rooms.RoomError) -> None:
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/api/solo/text")
+def get_solo_text_endpoint(
+    duration: int = Query(default=30),
+    punctuation: bool = Query(default=False),
+) -> dict[str, object]:
+    try:
+        valid_duration = typing_engine.validate_duration(duration)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+    text = typing_engine.generate_solo_text(duration=valid_duration, punctuation=punctuation)
+    with db.connect() as conn:
+        best = db.get_best_solo_score(conn, duration=valid_duration, punctuation=punctuation)
+    return {
+        "duration": valid_duration,
+        "punctuation": punctuation,
+        "text": text,
+        "best_score": (
+            {"wpm": best.wpm, "accuracy": best.accuracy, "pseudo": best.pseudo}
+            if best is not None
+            else None
+        ),
+    }
+
+
+@app.post("/api/solo/scores", status_code=status.HTTP_201_CREATED)
+def submit_solo_score_endpoint(body: SoloScoreRequest) -> dict[str, object]:
+    try:
+        valid_duration, valid_punct, cleaned_pseudo = typing_engine.validate_solo_score_payload(
+            duration=body.duration,
+            punctuation=body.punctuation,
+            pseudo=body.pseudo,
+            wpm=body.wpm,
+            accuracy=body.accuracy,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+
+    with db.connect() as conn:
+        is_new_record, best_wpm = db.record_solo_score(
+            conn,
+            duration=valid_duration,
+            punctuation=valid_punct,
+            pseudo=cleaned_pseudo,
+            wpm=body.wpm,
+            accuracy=body.accuracy,
+        )
+    return {
+        "duration": valid_duration,
+        "punctuation": valid_punct,
+        "pseudo": cleaned_pseudo,
+        "wpm": body.wpm,
+        "accuracy": body.accuracy,
+        "is_new_record": is_new_record,
+        "best_wpm": best_wpm,
+    }
 
 
 @app.get("/api/stages")
