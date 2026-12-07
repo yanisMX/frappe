@@ -333,7 +333,7 @@ export function SoloPage() {
               </span>
               <span className="inline-flex items-center gap-1.5 text-muted">
                 <kbd className="rounded border border-[color:var(--color-border-strong)] bg-surface px-1.5 py-0.5 font-mono text-[11px] text-secondary">
-                  Tab
+                  Échap
                 </kbd>
                 <span>Recommencer</span>
               </span>

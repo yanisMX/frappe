@@ -61,7 +61,7 @@ export function TypingStage({
   }
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
-    if (event.key === "Tab" && onRestart) {
+    if (event.key === "Escape" && onRestart) {
       event.preventDefault();
       onRestart();
     }
