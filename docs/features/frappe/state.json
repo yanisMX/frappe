@@ -25,6 +25,13 @@
       "review_cycles": 0,
       "security_cycles": 2,
       "attempts": 0
+    },
+    "04": {
+      "phase": "code",
+      "security_boundary": false,
+      "review_cycles": 0,
+      "security_cycles": 0,
+      "attempts": 0
     }
   }
 }
