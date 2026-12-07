@@ -43,3 +43,8 @@ Format : date heure | outil/modèle | ticket | phase | action | état
 - 2026-12-05 15:36 | antigravity/gemini-4 | frappe/03 | security-review | next : lancer factory-security-reviewer | en cours
 - 2026-12-05 15:38 | antigravity/gemini-4 | frappe/03 | security-review | revue docs/features/frappe/reviews/03-security-3.md lue | clean
 - 2026-12-05 15:38 | antigravity/gemini-4 | frappe/03 | security-review | advance accepté (security-3) | done
+- 2026-12-05 15:39 | antigravity/gemini-4 | frappe/final | final-review | next : lancer factory-reviewer | en cours
+- 2026-12-05 15:45 | antigravity/gemini-4 | frappe/final | final-review | advance refusé | final-review
+- 2026-12-07 13:07 | antigravity/gemini-4 | frappe/final | final-review | next : lancer factory-reviewer | en cours
+- 2026-12-07 13:07 | antigravity/gemini-4 | frappe/final | final-review | revue docs/features/frappe/reviews/final-review.md lue | blocking
+- 2026-12-07 13:07 | antigravity/gemini-4 | frappe/final | final-review | advance accepté (final-review-1) | needs-ticket
