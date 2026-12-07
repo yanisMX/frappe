@@ -52,3 +52,15 @@ Format : date heure | outil/modèle | ticket | phase | action | état
 - 2026-12-07 13:09 | antigravity/gemini-4 | frappe/04 | ready | advance accepté (red) | code
 - 2026-12-07 13:10 | antigravity/gemini-4 | frappe/04 | code | next : lancer factory-developer | en cours
 - 2026-12-07 13:10 | antigravity/gemini-4 | frappe/04 | code | advance accepté (green) | done
+- 2026-12-07 13:11 | antigravity/gemini-4 | frappe/final | final-review | next : lancer factory-reviewer | en cours
+- 2026-12-07 13:14 | antigravity/gemini-4 | frappe/final | final-review | advance refusé | final-review
+- 2026-12-07 13:16 | antigravity/gemini-4 | frappe/final | final-review | revue docs/features/frappe/reviews/final-review-2.md lue | clean
+
+### Synthèse : frappe (2026-12-07 13:16)
+- Livré : 4 tickets (01, 02, 03, 04)
+- Décisions : 0 notes au journal
+- Dette : 0 marqueurs `shortcut:` dans le dépôt
+- Revues finales : 2 passages, 1 défauts bloquants
+- Temps : 3008 min depuis la première ligne de la fonctionnalité au journal
+
+- 2026-12-07 13:16 | antigravity/gemini-4 | frappe/final | final-review | advance accepté (final-review-2) | done

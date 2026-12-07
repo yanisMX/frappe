@@ -1,8 +1,8 @@
 {
   "feature": "frappe",
-  "feature_phase": "needs-ticket",
+  "feature_phase": "done",
   "mockup": "done",
-  "final_cycles": 1,
+  "final_cycles": 2,
   "tickets_at_block": 3,
   "tickets": {
     "01": {
