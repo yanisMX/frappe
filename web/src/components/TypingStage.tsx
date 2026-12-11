@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 
 import type { CursorColor } from "@/data/mockData";
 import { cn } from "@/lib/utils";
@@ -32,6 +32,27 @@ const OPPONENT_TAG_CLASS: Record<CursorColor, string> = {
   coral: "bg-coral text-background",
 };
 
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  const tag = target.tagName;
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    target.isContentEditable
+  );
+}
+
+function isInteractiveControl(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  const tag = target.tagName;
+  return tag === "BUTTON" || tag === "A";
+}
+
 export function TypingStage({
   text,
   typed,
@@ -42,6 +63,59 @@ export function TypingStage({
   label,
 }: TypingStageProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const latestRef = useRef({ text, typed, onChange, onRestart });
+  latestRef.current = { text, typed, onChange, onRestart };
+
+  useEffect(() => {
+    if (disabled) {
+      return;
+    }
+
+    function handleGlobalKeyDown(event: KeyboardEvent) {
+      if (event.metaKey || event.ctrlKey || event.altKey) {
+        return;
+      }
+      const inputEl = inputRef.current;
+      if (event.target === inputEl || isEditableTarget(event.target)) {
+        return;
+      }
+
+      const { text: currentText, typed: currentTyped, onChange: emitChange, onRestart: emitRestart } =
+        latestRef.current;
+
+      if (event.key === "Escape" && emitRestart) {
+        event.preventDefault();
+        emitRestart();
+        return;
+      }
+
+      if (event.key === "Backspace" && currentTyped.length > 0) {
+        event.preventDefault();
+        inputEl?.focus({ preventScroll: true });
+        emitChange(currentTyped.slice(0, -1));
+        return;
+      }
+
+      // Ne pas détourner Espace lorsqu'un bouton ou un lien a le focus clavier.
+      if (event.key === " " && isInteractiveControl(event.target)) {
+        return;
+      }
+
+      if (event.key === "Dead") {
+        inputEl?.focus({ preventScroll: true });
+        return;
+      }
+
+      if (event.key.length === 1 && currentTyped.length < currentText.length) {
+        event.preventDefault();
+        inputEl?.focus({ preventScroll: true });
+        emitChange(currentTyped + event.key);
+      }
+    }
+
+    window.addEventListener("keydown", handleGlobalKeyDown);
+    return () => window.removeEventListener("keydown", handleGlobalKeyDown);
+  }, [disabled]);
 
   const opponentsByIndex = new Map<number, OpponentCursor[]>();
   for (const opp of opponents) {
@@ -119,8 +193,7 @@ export function TypingStage({
                 "relative",
                 isCorrect && "text-foreground",
                 isWrong && "text-error underline decoration-error decoration-2 underline-offset-4",
-                !isTyped && !isCurrent && "text-target",
-                isCurrent && "text-foreground",
+                !isTyped && "text-target",
               )}
             >
               {isCurrent && (
